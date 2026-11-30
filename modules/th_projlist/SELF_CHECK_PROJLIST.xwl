@@ -26,7 +26,7 @@
       "_expanded": true,
       "events": {
         "keydown": "if (e.keyCode == '13') {\n  app.seekBtn.fireClick()\n}",
-        "ready": "app.grid1.load({\n  params: {\n    PROJTYPE: app.PROJTYPE.value.includes('ALL') ? null : app.PROJTYPE.value.map(item => item.projtypr).join(','),\n    LISTTYPE: app.LISTTYPE.value.includes('0') ? null : app.LISTTYPE.value.map(item => item[1]).join(',')\n  }\n})"
+        "ready": "if (app.grid1.pagingBar && app.grid1.pagingBar.pageSlider) {\n  app.grid1.pagingBar.pageSlider.maxValue = 1100;\n}\napp.grid1.load({\n  params: {\n    PROJTYPE: app.PROJTYPE.value.includes('ALL') ? null : app.PROJTYPE.value.map(item => item.projtypr).join(','),\n    LISTTYPE: app.LISTTYPE.value.includes('0') ? null : app.LISTTYPE.value.map(item => item[1]).join(',')\n  }\n})"
       },
       "hasDupCid": 0,
       "items": [

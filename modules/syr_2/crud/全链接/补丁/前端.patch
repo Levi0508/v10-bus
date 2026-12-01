@@ -1,0 +1,3747 @@
+diff --git a/src/components/sdkGtjaLinkWeb/flow/actions/baseActions.js b/src/components/sdkGtjaLinkWeb/flow/actions/baseActions.js
+index 6ef9064..94f6b3d 100644
+--- a/src/components/sdkGtjaLinkWeb/flow/actions/baseActions.js
++++ b/src/components/sdkGtjaLinkWeb/flow/actions/baseActions.js
+@@ -1662,6 +1662,13 @@ const baseActions = {
+                                 data: updateParams
+                             });
+ 
++                            if (flowCode === 'IBCM001' || flowCode === 'IBCM004') {
++                                const errorMsg = getClientUpdateError(updateResult);
++                                if (errorMsg) {
++                                    message.warn(`客户信息保存失败: ${errorMsg}`);
++                                    return false;
++                                }
++                            }
+                             if (updateResult && updateResult.success) {
+                                 message.success('保存成功')
+                                 // 可以在这里添加成功后的处理逻辑
+@@ -1670,6 +1677,10 @@ const baseActions = {
+                     }
+                 } catch (error) {
+                     console.error("调用updateClient接口时出错:", error);
++                    if (flowCode === 'IBCM001' || flowCode === 'IBCM004') {
++                        message.error(`客户信息保存失败: ${error.message || '未知错误'}`);
++                        return false;
++                    }
+                 }
+             }
+         }
+@@ -1815,6 +1826,13 @@ const baseActions = {
+                 // 构建错误消息数组
+                 const errorMessages = [];
+ 
++                const appendBeneficialOwnerErrors = () => {
++                    const validate = window[`validateBeneficialOwners_${flowCode}`];
++                    const errors = validate ? validate(isSpecial) : ['受益人基础信息加载失败，请刷新页面重试'];
++                    errors.forEach(msg => errorMessages.push({
++                        type: 'relatedPerson', subType: 'beneficialOwner', label: '受益所有人', msg
++                    }));
++                };
+ 
+                 // 根据反洗钱特殊情况选择校验逻辑
+                 if (isSpecial === '1') {
+@@ -1969,16 +1987,7 @@ const baseActions = {
+                             }
+ 
+                             // 受益所有人 (relatedType='5') - 只需校验姓名是否必填
+-                            if (!relatedInfo.beneficialOwner || relatedInfo.beneficialOwner.length === 0) {
+-                                errorMessages.push({ type: 'relatedPerson', subType: 'beneficialOwner', label: '受益所有人', msg: '请添加"受益所有人"信息' });
+-                            } else {
+-                                relatedInfo.beneficialOwner.forEach(record => {
+-                                    const relatedName = record.related_name || record.relatedName;
+-                                    if (!relatedName) {
+-                                        errorMessages.push({ type: 'relatedPerson', subType: 'beneficialOwner', label: '受益所有人', msg: `受益所有人"${relatedName || '未命名'}"的"姓名"不能为空` });
+-                                    }
+-                                });
+-                            }
++                            appendBeneficialOwnerErrors();
+ 
+                             // 控股股东 (relatedType='2') - 反洗钱特殊情况为"是"时无需校验
+                             // 实际控制人 (relatedType='3') - 反洗钱特殊情况为"是"时无需校验
+@@ -2199,19 +2208,8 @@ const baseActions = {
+                                 });
+                             }
+ 
+-                            // 受益所有人必填 (relatedType='5')
+-                            if (!relatedInfo.beneficialOwner || relatedInfo.beneficialOwner.length === 0) {
+-                                errorMessages.push({ type: 'relatedPerson', subType: 'beneficialOwner', label: '受益所有人', msg: '请添加"受益所有人"信息' });
+-                            } else {
+-                                relatedInfo.beneficialOwner.forEach(record => {
+-                                    const errors = validateRelatedPersonRecord(record, '受益所有人', '5');
+-                                    if (errors) {
+-                                        errors.forEach(error => {
+-                                            errorMessages.push({ type: 'relatedPerson', subType: 'beneficialOwner', label: '受益所有人', msg: error });
+-                                        });
+-                                    }
+-                                });
+-                            }
++                            // 按是否需要识别校验受益所有人 (relatedType='5')
++                            appendBeneficialOwnerErrors();
+ 
+                             // 控股股东 (relatedType='2') - 可选，但如果存在则校验内部字段
+                             if (relatedInfo.controllingShareholder && relatedInfo.controllingShareholder.length > 0) {
+@@ -2563,6 +2561,13 @@ const baseActions = {
+                     data: updateParams
+                 });
+ 
++                if (flowCode === 'IBCM001' || flowCode === 'IBCM004') {
++                    const errorMsg = getClientUpdateError(updateResult);
++                    if (errorMsg) {
++                        message.warn(`客户信息更新失败: ${errorMsg}`);
++                        return;
++                    }
++                }
+                 if (updateResult && updateResult.success) {
+                     message.success('客户信息更新成功');
+                 } else {
+@@ -3155,4 +3160,14 @@ const baseActions = {
+     },
+ };
+ 
++function getClientUpdateError(result) {
++    if (!result) return '网络错误';
++    if (!result.success) return result.msg || result.message || result.ErrMsg || '更新失败';
++    const data = typeof result.data === 'string' ? JSON.parse(result.data) : result.data;
++    if (!data || String(data.returnCode) !== '0') {
++        return (data && data.returnMsg) || '存储过程未返回保存成功';
++    }
++    return '';
++}
++
+ export default baseActions;
+diff --git a/src/pages/ibcm001/CustomForm.js b/src/pages/ibcm001/CustomForm.js
+index 14fada5..e07725a 100644
+--- a/src/pages/ibcm001/CustomForm.js
++++ b/src/pages/ibcm001/CustomForm.js
+@@ -16,6 +16,8 @@ import FileManage from './components/FileManage';
+ import FeedBack from './components/FeedBack';
+ import ReviewRecord from './components/ReviewRecord';
+ import RelatedPerson from './components/RelatedPerson';
++import BeneficialOwner from './components/BeneficialOwner';
++import { normalizeRelatedInfo, benefitListErrors } from './utils/beneficiary';
+ import BusinessRelation from './components/BusinessRelation';
+ import PDFExporter from './components/PDFExporter';
+ 
+@@ -53,6 +55,7 @@ class CustomForm extends React.Component {
+       loading: false,
+       basicInfo: mockBasicInfo,
+       relatedInfo: mockRelatedInfo,
++      benefitBase: undefined,
+       attachments: mockAttachments,
+       feedback: mockFeedback,
+       clientId: null, // 将从formData的CLIENT_ID获取
+@@ -239,7 +242,7 @@ class CustomForm extends React.Component {
+       return;
+     }
+ 
+-    this.setState({ loading: true });
++    this.setState({ loading: true, benefitBase: undefined });
+ 
+     try {
+       const targetClientId = clientId || this.state.clientId; // 优先使用传入的clientId
+@@ -258,16 +261,18 @@ class CustomForm extends React.Component {
+       ]);
+ 
+       // 然后获取依赖basicInfo的数据
+-      const [relatedInfo, attachments, feedback, approvalHistory] = await Promise.all([
++      const [relatedInfo, attachments, feedback, approvalHistory, benefitBase] = await Promise.all([
+         dataManager.getAllRelatedInfo(targetClientId).catch(() => mockRelatedInfo),
+         dataManager.getAllAttachments(targetClientId, basicInfo?.organ_flag || '1').catch(() => mockAttachments),
+         dataManager.getFeedback(targetClientId, userId).catch(() => mockFeedback),
+-        dataManager.getApprovalHistory(targetClientId).catch(() => ({ latest: [], history: [] }))
++        dataManager.getApprovalHistory(targetClientId).catch(() => ({ latest: [], history: [] })),
++        basicInfo?.organ_flag === '1' ? dataManager.getBenefitBaseInfo(targetClientId).catch(() => undefined) : null
+       ]);
+ 
+       this.setState({
+         basicInfo,
+         relatedInfo,
++        benefitBase,
+         attachments,
+         feedback,
+         dictData,
+@@ -431,12 +436,28 @@ class CustomForm extends React.Component {
+     this.setState({ attachmentUpdateTime: Date.now() });
+   }
+ 
++  handleBenefitBaseUpdate = (benefitBase, clientStatus) => {
++    if (clientStatus === '2') {
++      dataManager.updateCachedClientStatus(this.state.clientId, clientStatus);
++      this.setState(({ basicInfo }) => ({ benefitBase, basicInfo: { ...basicInfo, client_status: clientStatus } }));
++    } else {
++      this.setState({ benefitBase });
++    }
++  };
++
+   // 关联人信息更新
+-  handleRelatedPersonUpdate = (data) => {
++  handleRelatedPersonUpdate = async (data) => {
+     const { clientId, relatedInfo } = this.state;
+     if (clientId) {
++      if (data?.reloadAllRelatedInfo) {
++        dataManager.clearRelatedInfoCache(clientId);
++        const latest = await dataManager.getAllRelatedInfo(clientId);
++        if (this.state.clientId === clientId) this.setState({ relatedInfo: latest });
++        return latest;
++      }
+       // 如果data中包含allRelatedInfo（从reloadAllRelatedInfo方法传递）
+       if (data && data.allRelatedInfo) {
++        dataManager.clearRelatedInfoCache(clientId);
+         try {
+           const newRelatedInfo = { ...data.allRelatedInfo };
+           this.setState({ relatedInfo: newRelatedInfo });
+@@ -447,6 +468,7 @@ class CustomForm extends React.Component {
+         }
+       }
+       else if (data && data.data) {
++        dataManager.clearRelatedInfoCache(clientId, data.relatedType);
+         try {
+           const relatedType = data.relatedType;
+           const newData = Array.isArray(data.data) ? data.data : JSON.parse(data.data || '[]');
+@@ -508,8 +530,10 @@ class CustomForm extends React.Component {
+     }
+   }
+ 
+-  // 填写节点（xmzqr）导出前的必填校验，规则与 v10 编辑页 submit() 保持一致（老版本受益人规则）
++  // 同一填写节点也可以从已办记录打开；只有正在填写时才拦截资料缺项。
+   validateBeforeExport = () => {
++    const { curNode } = this.state;
++    if (curNode?.nodeCode !== 'xmzqr' || !['0', '1'].includes(curNode.personType)) return true;
+     const { basicInfo = {}, relatedInfo = {} } = this.state;
+     const isEmpty = (val) => val === null || val === undefined || String(val).trim() === '';
+     const splitVal = (val) => (Array.isArray(val) ? val : (isEmpty(val) ? [] : String(val).split(',')));
+@@ -533,7 +557,8 @@ class CustomForm extends React.Component {
+       completed_cdd: '已开展的反洗钱尽职调查工作', low_risk_explanation: '客户洗钱风险较低的评估说明',
+       take_measures: '后续措施'
+     };
+-    const msgs = [];
++    const msgs = isOrgan ? benefitListErrors(beneficialOwner, basicInfo.is_special === '1',
++      this.state.benefitBase, { dictData: this.state.dictData }) : [];
+     const checkFields = (fields) => fields.forEach(field => {
+       if (isEmpty(basicInfo[field])) msgs.push(`请填写“${fieldLabels[field] || field}”`);
+     });
+@@ -544,7 +569,6 @@ class CustomForm extends React.Component {
+         const noName = (list) => list.length === 0 || list.some(item => !item || isEmpty(item.related_name));
+         if (noName(legalRep)) msgs.push('请填写法定代表人姓名');
+         if (noName(authorizedRep)) msgs.push('请填写授权代表人姓名');
+-        if (noName(beneficialOwner)) msgs.push('请填写受益所有人姓名');
+       }
+       if (isEmpty(basicInfo.communication_records)) msgs.push('请上传“与客户沟通记录”文件');
+       if (isEmpty(basicInfo.agree_records)) msgs.push('请上传“二级部门负责人同意的记录”文件');
+@@ -561,7 +585,6 @@ class CustomForm extends React.Component {
+       // 机构户：基本信息全部必填，法定代表人、授权代表人、受益所有人至少一条
+       if (legalRep.length === 0) msgs.push('请添加法定代表人信息');
+       if (authorizedRep.length === 0) msgs.push('请添加授权代表人信息');
+-      if (beneficialOwner.length === 0) msgs.push('请添加受益所有人信息');
+ 
+       const fields = ['client_name', 'office_address', 'register_country', 'register_money_type', 'register_fund',
+         'industry_type', 'tel', 'setup_date', 'id_type', 'id_no', 'id_begindate', 'id_enddate', 'busi_scope', 'associated_date'];
+@@ -582,13 +605,6 @@ class CustomForm extends React.Component {
+             msgs.push(`${typeName}${name}的是否政府部门不能为空`);
+           }
+           if (item.organ_flag === '0' && isEmpty(item.birthday)) msgs.push(`${typeName}${name}的出生日期不能为空`);
+-          if (item.related_type === '5') {
+-            if (isEmpty(item.beneficiary)) msgs.push(`${typeName}${name}的受益所有人类型不能为空`);
+-            if (isEmpty(item.address)) msgs.push(`${typeName}${name}的地址不能为空`);
+-            if (['A1', 'A2', 'B1', 'D1'].includes(item.beneficiary) && isEmpty(item.shareholding_ratio)) {
+-              msgs.push(`${typeName}${name}的股权/表决权比例不能为空`);
+-            }
+-          }
+           if ((item.related_type === '1' || item.related_type === '4') && isEmpty(item.mobno1)) {
+             msgs.push(`${typeName}${name}的联系方式不能为空`);
+           }
+@@ -598,7 +614,6 @@ class CustomForm extends React.Component {
+       validateRelatedPerson(controllingShareholder, '控股股东');
+       validateRelatedPerson(actualController, '实际控制人');
+       validateRelatedPerson(authorizedRep, '授权代表人');
+-      validateRelatedPerson(beneficialOwner, '受益所有人');
+     } else {
+       // 自然人
+       checkFields(['client_name', 'birthday', 'id_address', 'address', 'nationality', 'gender', 'income',
+@@ -690,45 +705,24 @@ class CustomForm extends React.Component {
+         // 2. 直接调用 selectRelatedInfo 获取最新关联人信息（5种类型）
+         const relaTypes = ['1', '2', '3', '4', '5'];
+         const typeKeys = ['legalRep', 'controllingShareholder', 'actualController', 'authorizedRep', 'beneficialOwner'];
+-        const relatedRespList = await Promise.all(
+-          relaTypes.map(t => request001.selectRelatedInfo({ clientId, relatedType: t, dataType: '1' }))
+-        );
++        const [benefitBase, ...relatedRespList] = await Promise.all([
++          (newBasicInfo || this.state.basicInfo)?.organ_flag === '1' ?
++            dataManager.getBenefitBaseInfo(clientId).catch(() => undefined) : null,
++          ...relaTypes.map(t => request001.selectRelatedInfo({ clientId, relatedType: t, dataType: '1' }))
++        ]);
+         const newRelatedInfo = {};
+         relaTypes.forEach((t, i) => {
+           const resp = relatedRespList[i];
+           if (resp.success && resp.data) {
+             const rawList = JSON.parse(resp.data);
+-            newRelatedInfo[typeKeys[i]] = rawList.map(item => ({
+-              address: item.address,
+-              mobno1: item.mobno1,
+-              beneficiary: item.beneficiary,
+-              birthday: item.birthday,
+-              client_id: item.clientId,
+-              create_time: item.createTime,
+-              create_user: item.createUser,
+-              id_begindate: item.idBegindate,
+-              id_enddate: item.idEnddate,
+-              id_no: item.idNo,
+-              id_type: item.idType,
+-              is_government_dept: item.isGovernmentDept,
+-              nationality: item.nationality,
+-              object_id: item.objectId,
+-              organ_flag: item.organFlag,
+-              related_id: item.relatedId,
+-              related_name: item.relatedName,
+-              related_type: item.relatedType,
+-              shareholding_ratio: item.shareholdingRatio,
+-              update_time: item.updateTime,
+-              update_user: item.updateUser,
+-              data_status: item.dataStatus
+-            }));
++            newRelatedInfo[typeKeys[i]] = rawList.map(normalizeRelatedInfo);
+           } else {
+             newRelatedInfo[typeKeys[i]] = [];
+           }
+         });
+ 
+         // 3. 更新state并等待React渲染PDFExporter
+-        const updates = {};
++        const updates = { benefitBase };
+         if (newBasicInfo) updates.basicInfo = newBasicInfo;
+         if (Object.keys(newRelatedInfo).length > 0) updates.relatedInfo = newRelatedInfo;
+         if (Object.keys(updates).length > 0) {
+@@ -741,7 +735,7 @@ class CustomForm extends React.Component {
+       }
+     }
+ 
+-    if (this.state.curNode?.nodeCode === 'xmzqr' && !this.validateBeforeExport()) return;
++    if (!this.validateBeforeExport()) return;
+ 
+     if (!this.pdfRef.current) {
+       message.error('PDF内容未就绪');
+@@ -898,6 +892,7 @@ class CustomForm extends React.Component {
+     window[`getRelatedInfo_${flowCode}`] = () => {
+       return this.state.relatedInfo;
+     };
++    window[`validateBeneficialOwners_${flowCode}`] = this.getBeneficialOwnerErrors;
+     window[`validateForm_${flowCode}`] = this.validateIBCM001Form;
+     window[`setBasicInfoRequired_${flowCode}`] = this.setBasicInfoRequired;
+     window[`scrollToElement_${flowCode}`] = this.scrollToElement;
+@@ -970,6 +965,7 @@ class CustomForm extends React.Component {
+     // 清理带命名空间的全局函数
+     delete window[`getRelatedInfo_${flowCode}`];
+     delete window[`validateForm_${flowCode}`];
++    delete window[`validateBeneficialOwners_${flowCode}`];
+     delete window[`setBasicInfoRequired_${flowCode}`];
+     delete window[`scrollToElement_${flowCode}`];
+     delete window[`switchToApprovalTab_${flowCode}`];
+@@ -1100,6 +1096,12 @@ class CustomForm extends React.Component {
+     return result;
+   }
+ 
++  getBeneficialOwnerErrors = (isSpecial) => {
++    const { relatedInfo, benefitBase, dictData } = this.state;
++    return benefitListErrors(relatedInfo.beneficialOwner || [], isSpecial === '1',
++      benefitBase, { forSubmit: true, dictData });
++  };
++
+   /**
+    * IBCM001流程提交前校验
+    * @returns {Object} { valid: boolean, errors: Array, scrollTo: string, fieldErrors: Object }
+@@ -1159,6 +1161,15 @@ class CustomForm extends React.Component {
+       return errors;
+     };
+ 
++    // 校验受益所有人内部字段
++    const validateBeneficialOwners = () => {
++      const errors = this.getBeneficialOwnerErrors(isSpecial);
++      if (errors.length) {
++        result.formErrors.relatedPerson.push({ type: 'beneficialOwner', label: '受益所有人' });
++        result.errors.push(...errors);
++      }
++    };
++
+     // === 反洗钱特殊情况为"是" ===
+     if (isSpecial === '1') {
+       // 1. BasicInfo字段非必填，不校验
+@@ -1223,16 +1234,7 @@ class CustomForm extends React.Component {
+         }
+ 
+         // 受益所有人
+-        if (!relatedInfo.beneficialOwner || relatedInfo.beneficialOwner.length === 0) {
+-          result.formErrors.relatedPerson.push({ type: 'beneficialOwner', label: '受益所有人' });
+-          result.errors.push('请添加"受益所有人"信息');
+-        } else {
+-          // 校验受益所有人内部字段
+-          relatedInfo.beneficialOwner.forEach(record => {
+-            const fieldErrors = validateRelatedPersonRecord(record, '受益所有人');
+-            fieldErrors.forEach(error => result.errors.push(error));
+-          });
+-        }
++        validateBeneficialOwners();
+ 
+         // 控股股东（可选，但如果存在则校验内部字段）
+         if (relatedInfo.controllingShareholder && relatedInfo.controllingShareholder.length > 0) {
+@@ -1291,17 +1293,8 @@ class CustomForm extends React.Component {
+           });
+         }
+ 
+-        // 受益所有人必填
+-        if (!relatedInfo.beneficialOwner || relatedInfo.beneficialOwner.length === 0) {
+-          result.formErrors.relatedPerson.push({ type: 'beneficialOwner', label: '受益所有人' });
+-          result.errors.push('请添加"受益所有人"信息');
+-        } else {
+-          // 校验受益所有人内部字段
+-          relatedInfo.beneficialOwner.forEach(record => {
+-            const fieldErrors = validateRelatedPersonRecord(record, '受益所有人');
+-            fieldErrors.forEach(error => result.errors.push(error));
+-          });
+-        }
++        // 需要识别时受益所有人必填
++        validateBeneficialOwners();
+ 
+         // 控股股东（可选，但如果存在则校验内部字段）
+         if (relatedInfo.controllingShareholder && relatedInfo.controllingShareholder.length > 0) {
+@@ -1786,11 +1779,13 @@ class CustomForm extends React.Component {
+                       {/* 受益所有人 - 仅机构户显示 */}
+                       {organFlag === '1' && (
+                         <div id="beneficialOwner" style={{ scrollMarginTop: `${navTop + 10}px`, marginTop: '20px' }}>
+-                          <RelatedPerson
++                          <BeneficialOwner
+                             title="受益所有人"
+                             id="beneficialOwner"
+                             relatedType="5"
+                             relatedInfo={relatedInfo.beneficialOwner || []}
++                            benefitBase={this.state.benefitBase}
++                            onBaseUpdate={this.handleBenefitBaseUpdate}
+                             attachments={attachments.beneficialOwner || []}
+                             dictData={dictData}
+                             clientId={clientId}
+@@ -2077,11 +2072,13 @@ class CustomForm extends React.Component {
+                     {/* 受益所有人 - 仅机构户显示 */}
+                     {organFlag === '1' && (
+                       <div id="beneficialOwner" style={{ scrollMarginTop: `${navTop + 10}px`, marginTop: '20px' }}>
+-                        <RelatedPerson
++                        <BeneficialOwner
+                           title="受益所有人"
+                           id="beneficialOwner"
+                           relatedType="5"
+                           relatedInfo={relatedInfo.beneficialOwner || []}
++                          benefitBase={this.state.benefitBase}
++                          onBaseUpdate={this.handleBenefitBaseUpdate}
+                           attachments={attachments.beneficialOwner || []}
+                           dictData={dictData}
+                           clientId={clientId}
+@@ -2150,6 +2147,7 @@ class CustomForm extends React.Component {
+               relatedInfo3={relatedInfo.actualController || []}
+               relatedInfo4={relatedInfo.authorizedRep || []}
+               relatedInfo5={relatedInfo.beneficialOwner || []}
++              benefitBase={this.state.benefitBase}
+               organFlag={basicInfo?.organ_flag || '1'}
+               dictData={dictData}
+               visible={true}
+diff --git a/src/pages/ibcm001/components/BasicInfo/index.js b/src/pages/ibcm001/components/BasicInfo/index.js
+index 9005774..04c6e94 100644
+--- a/src/pages/ibcm001/components/BasicInfo/index.js
++++ b/src/pages/ibcm001/components/BasicInfo/index.js
+@@ -221,6 +221,7 @@ function BasicInfo({ basicInfo, attachments = [], dictData, clientId, editable =
+                     label: item.areaName
+                 }));
+                 setCityOptions(options);
++                return options;
+             } else {
+                 setCityOptions([]);
+             }
+@@ -230,6 +231,7 @@ function BasicInfo({ basicInfo, attachments = [], dictData, clientId, editable =
+         } finally {
+             setAddressLoading(false);
+         }
++        return [];
+     };
+ 
+     // 获取区县数据（机构户）
+@@ -247,6 +249,7 @@ function BasicInfo({ basicInfo, attachments = [], dictData, clientId, editable =
+                     label: item.areaName
+                 }));
+                 setDistrictOptions(options);
++                return options;
+             } else {
+                 setDistrictOptions([]);
+             }
+@@ -256,6 +259,7 @@ function BasicInfo({ basicInfo, attachments = [], dictData, clientId, editable =
+         } finally {
+             setAddressLoading(false);
+         }
++        return [];
+     };
+ 
+     // 获取城市数据（个人户证件地址）
+@@ -366,8 +370,9 @@ function BasicInfo({ basicInfo, attachments = [], dictData, clientId, editable =
+         setDistrictName('');
+         setCityOptions([]);
+         setDistrictOptions([]);
++        form.setFieldsValue({ city: undefined, district: undefined });
+         if (value) {
+-            fetchCities(value);
++            fetchCities(option.key);
+         }
+     };
+ 
+@@ -378,8 +383,10 @@ function BasicInfo({ basicInfo, attachments = [], dictData, clientId, editable =
+         setDistrict('');
+         setDistrictName('');
+         setDistrictOptions([]);
+-        if (value && province) {
+-            fetchDistricts(province, value);
++        form.setFieldsValue({ district: undefined });
++        const selectedProvince = provinceOptions.find(item => item.label === province || item.value === province);
++        if (value && selectedProvince) {
++            fetchDistricts(selectedProvince.value, option.key);
+         }
+     };
+ 
+@@ -456,6 +463,48 @@ function BasicInfo({ basicInfo, attachments = [], dictData, clientId, editable =
+     };
+ 
+     // 初始化省份数据
++    useEffect(() => {
++        if (isOrganization) fetchProvinces();
++    }, [clientId, isOrganization]);
++
++    useEffect(() => {
++        if (!isOrganization || !provinceOptions.length) return;
++
++        const initializeOfficeAddress = async () => {
++            const savedProvince = basicInfo.province || '';
++            const savedCity = basicInfo.city || '';
++            const savedDistrict = basicInfo.district || '';
++            const selectedProvince = provinceOptions.find(item => item.label === savedProvince || item.value === savedProvince);
++            const provinceValue = selectedProvince ? selectedProvince.label : savedProvince;
++            setProvince(provinceValue);
++            setProvinceName(provinceValue);
++            setCity(savedCity);
++            setCityName(savedCity);
++            setDistrict(savedDistrict);
++            setDistrictName(savedDistrict);
++            setCityOptions([]);
++            setDistrictOptions([]);
++            form.setFieldsValue({ province: provinceValue, city: savedCity, district: savedDistrict });
++            if (!selectedProvince) return;
++
++            const cities = await fetchCities(selectedProvince.value);
++            const selectedCity = cities.find(item => item.label === savedCity || item.value === savedCity);
++            if (!selectedCity) return;
++            setCity(selectedCity.label);
++            setCityName(selectedCity.label);
++            form.setFieldsValue({ city: selectedCity.label });
++
++            const districts = await fetchDistricts(selectedProvince.value, selectedCity.value);
++            const selectedDistrict = districts.find(item => item.label === savedDistrict || item.value === savedDistrict);
++            if (selectedDistrict) {
++                setDistrict(selectedDistrict.label);
++                setDistrictName(selectedDistrict.label);
++                form.setFieldsValue({ district: selectedDistrict.label });
++            }
++        };
++
++        initializeOfficeAddress();
++    }, [clientId, isOrganization, basicInfo.province, basicInfo.city, basicInfo.district, provinceOptions]);
+ 
+     // 根据区域代码获取中文名称的辅助函数
+     const getAddressNameByCode = (code, options) => {
+@@ -663,7 +712,7 @@ function BasicInfo({ basicInfo, attachments = [], dictData, clientId, editable =
+                                                 disabled={!editable}
+                                             >
+                                                 {provinceOptions.map(item => (
+-                                                    <Option key={item.value} value={item.value}>{item.label}</Option>
++                                                    <Option key={item.value} value={item.label}>{item.label}</Option>
+                                                 ))}
+                                             </Select>
+                                         )}
+@@ -683,7 +732,7 @@ function BasicInfo({ basicInfo, attachments = [], dictData, clientId, editable =
+                                                 disabled={!province || !editable}
+                                             >
+                                                 {cityOptions.map(item => (
+-                                                    <Option key={item.value} value={item.value}>{item.label}</Option>
++                                                    <Option key={item.value} value={item.label}>{item.label}</Option>
+                                                 ))}
+                                             </Select>
+                                         )}
+@@ -703,7 +752,7 @@ function BasicInfo({ basicInfo, attachments = [], dictData, clientId, editable =
+                                                 onChange={handleDistrictChange}
+                                             >
+                                                 {districtOptions.map(item => (
+-                                                    <Option key={item.value} value={item.value}>{item.label}</Option>
++                                                    <Option key={item.value} value={item.label}>{item.label}</Option>
+                                                 ))}
+                                             </Select>
+                                         )}
+diff --git a/src/pages/ibcm001/components/BeneficialOwner/index.js b/src/pages/ibcm001/components/BeneficialOwner/index.js
+new file mode 100644
+index 0000000..5abda65
+--- /dev/null
++++ b/src/pages/ibcm001/components/BeneficialOwner/index.js
+@@ -0,0 +1,455 @@
++import React, { useEffect, useState } from 'react';
++import { AutoComplete, Card, Row, Col, Tag, Table, Button, Modal, Form, Input, Select, DatePicker, Radio, InputNumber, message, Spin } from 'antd';
++import moment from 'moment';
++import store from '@/store';
++import services from '../../services';
++import RelatedPerson from '../RelatedPerson';
++import {
++  normalizeRelatedInfo, relatedInfoPayload, normalizeBenefitBaseInfo, getBenefitBoType,
++  hasBenefitBaseInfo, benefitOwnershipSections, benefitTypeOptions, changeBenefitOwnership,
++  orderedBenefitCompanies, benefitBaseFields, benefitFields, benefitValue,
++  benefitRecordErrors, newBenefitDraft, normalizeBnfTypeSelection
++} from '../../utils/beneficiary';
++import styles from './index.module.less';
++
++const { Option } = Select;
++const formGroups = [
++  ['related_name', 'id_type', 'id_no'],
++  ['id_validity', 'gender', 'nationality'],
++  ['birthday', 'mobno1', 'mobno2'],
++  ['address']
++];
++const cardPersonalOrder = formGroups.flat().flatMap(key =>
++  key === 'id_validity' ? ['id_begindate', 'id_enddate'] : [key]);
++const prefillFields = ['related_name', 'id_type', 'id_no', 'id_begindate', 'id_enddate',
++  'nationality', 'birthday', 'gender', 'mobno1', 'mobno2', 'address'];
++const formSpans = { bnf_type: 24, actctrltype: 24, actotherforms: 24, seniormgrpos: 16, seniormgrposcn: 16 };
++const loadRows = response => {
++  if (!response || !response.success) throw new Error((response && (response.msg || response.message)) || '受益人查询失败');
++  const rows = typeof response.data === 'string' ? JSON.parse(response.data || '[]') : (response.data || []);
++  return rows.map(normalizeRelatedInfo);
++};
++
++function BeneficialOwner(props) {
++  const { clientId, relatedInfo = [], benefitBase: base, dictData = {},
++    editable = false, isSpecial = '0', onUpdate, onBaseUpdate } = props;
++  const special = isSpecial === '1';
++  const [rows, setRows] = useState(relatedInfo);
++  const [baseVisible, setBaseVisible] = useState(false);
++  const [baseDraft, setBaseDraft] = useState({});
++  const [baseSaving, setBaseSaving] = useState(false);
++  const [visible, setVisible] = useState(false);
++  const [mode, setMode] = useState('add');
++  const [draft, setDraft] = useState(() => newBenefitDraft());
++  const [errors, setErrors] = useState({});
++  const [busy, setBusy] = useState(false);
++  const [listLoading, setListLoading] = useState(false);
++  const [existingPeople, setExistingPeople] = useState([]);
++  const [nameLoading, setNameLoading] = useState(false);
++  const needsSupplement = base === null && rows.length > 0;
++
++  useEffect(() => {
++    setRows(relatedInfo);
++    setExistingPeople([]);
++    setVisible(false);
++    setBaseVisible(false);
++    if (clientId) refresh().catch(error => message.error(error.message || '受益人加载失败'));
++  }, [clientId]);
++
++  useEffect(() => {
++    setRows(relatedInfo);
++  }, [relatedInfo]);
++
++  const refresh = async (reloadAll = false) => {
++    setListLoading(true);
++    try {
++      if (reloadAll && onUpdate) {
++        const latest = await onUpdate({ reloadAllRelatedInfo: true });
++        setRows(latest.beneficialOwner);
++        return latest.beneficialOwner;
++      }
++      const latest = loadRows(await services.selectBenefitInfo({ clientId }));
++      setRows(latest);
++      if (onUpdate) onUpdate({ relatedType: '5', data: latest });
++      return latest;
++    } finally {
++      setListLoading(false);
++    }
++  };
++
++  const changeBase = () => {
++    if (base === undefined) { message.warning('受益人基础信息加载失败，请刷新页面重试'); return; }
++    if (rows.length && !needsSupplement) { message.warning('请先删除当前所有受益人，才能进行编辑'); return; }
++    setBaseDraft({ company_type: '', bo_type: '', full_info_flag: '', ...base });
++    setErrors({});
++    setBaseVisible(true);
++  };
++
++  const saveBase = async () => {
++    if (baseSaving) return;
++    if (!baseDraft.company_type) { setErrors({ company_type: '请选择企业性质' }); return; }
++    const values = { ...baseDraft, bo_type: getBenefitBoType(baseDraft.company_type) };
++    setBaseSaving(true);
++    try {
++      const user = store.getModelState('user');
++      const result = await services.saveBenefitBaseInfo({
++        clientId, companyType: values.company_type, boType: values.bo_type, fullInfoFlag: values.full_info_flag,
++        updateUser: user?.username || user?.userId
++      });
++      if (!result || !result.success) throw new Error((result && (result.msg || result.message)) || '基础信息保存失败');
++      const { baseInfo, clientStatus } = result.data;
++      onBaseUpdate(normalizeBenefitBaseInfo(baseInfo), clientStatus);
++      setBaseVisible(false);
++      message.success(clientStatus === '2' ? '受益人基础信息已保存，客户已设为强限制' : '受益人基础信息已保存');
++      if (needsSupplement) await refresh();
++    } catch (error) { message.error(error.message || '基础信息保存失败'); }
++    finally { setBaseSaving(false); }
++  };
++
++  const deleteBase = () => {
++    if (rows.length) { message.warning('请先删除当前所有受益人，才能进行删除'); return; }
++    Modal.confirm({ title: '确认删除当前受益人基础信息？', onOk: async () => {
++      try {
++        const result = await services.deleteBenefitBaseInfo({ clientId });
++        if (!result?.success) throw new Error(result?.msg || result?.message || '基础信息删除失败');
++        onBaseUpdate(null);
++        message.success('基础信息已删除');
++      } catch (error) {
++        message.error(error.message || '基础信息删除失败');
++      }
++    } });
++  };
++
++  const requireBase = (sharedBase, currentRows = rows) => {
++    if (sharedBase === undefined) { message.warning('受益人基础信息加载失败，请刷新页面重试'); return false; }
++    if (!sharedBase && currentRows.length) { message.warning('请先补录受益人基础信息'); return false; }
++    if (!hasBenefitBaseInfo(sharedBase)) { message.warning('请先添加受益人基础信息'); return false; }
++    return true;
++  };
++
++  const open = async record => {
++    if (!requireBase(base)) return;
++    setBusy(true);
++    try {
++      const latest = await refresh();
++      const current = record ? latest.find(item => String(item.related_id) === String(record.related_id)) : null;
++      if (record && !current) { message.warning('该受益人已不存在，请重新选择'); return; }
++      setDraft(newBenefitDraft({ ...(current || {}), ...base }, dictData));
++      setMode(record ? 'edit' : 'add');
++      setErrors({});
++      setVisible(true);
++    } catch (error) { message.error(error.message || '受益人加载失败'); }
++    finally { setBusy(false); }
++  };
++
++  const loadExistingPeople = async () => {
++    if (nameLoading) return;
++    setNameLoading(true);
++    try {
++      const people = loadRows(await services.selectOrganEntity({ clientId, organFlag: '0' }));
++      const byName = new Map();
++      people.forEach(person => {
++        if (!person.related_name || !['1', '2', '3', '4'].includes(String(person.related_type))) return;
++        const existing = byName.get(person.related_name);
++        if (!existing) {
++          byName.set(person.related_name, person);
++        } else if (!existing.mobno1 && person.mobno1) {
++          byName.set(person.related_name, { ...existing, mobno1: person.mobno1 });
++        }
++      });
++      setExistingPeople(Array.from(byName.values()));
++    } catch (error) {
++      message.warning('已有自然人查询失败，可以手动输入姓名');
++    } finally {
++      setNameLoading(false);
++    }
++  };
++
++  const selectExistingPerson = name => {
++    const person = existingPeople.find(row => row.related_name === name);
++    if (!person) return;
++    const values = Object.fromEntries(prefillFields.map(key => [key, person[key] ?? '']));
++    setDraft(current => ({ ...current, ...values }));
++    setErrors(current => {
++      const remaining = { ...current };
++      prefillFields.forEach(key => delete remaining[key]);
++      return remaining;
++    });
++  };
++
++  const changeField = (field, value) => {
++    setDraft(current => {
++      const next = field.key === 'bnf_type' ?
++        changeBenefitOwnership(current, value, base?.company_type) : { ...current, [field.key]: value };
++      const active = new Set(benefitFields(next, special, base, dictData).map(item => item.key));
++      benefitFields(current, special, base, dictData).forEach(item => {
++        if (!active.has(item.key)) {
++          next[item.key] = item.type === 'multi' ? [] : '';
++          if (item.type === 'multi') next[item.key + '_str'] = '';
++        }
++      });
++      return next;
++    });
++    setErrors(current => field.key === 'bnf_type' ? {} : { ...current, [field.key]: undefined });
++  };
++
++  const submit = async nextEntry => {
++    if (busy) return;
++    if (!requireBase(base)) return;
++    const values = { ...draft, ...base };
++    const found = benefitRecordErrors(values, special, base, dictData);
++    if (found.length) {
++      setErrors(found.reduce((result, item) => ({ ...result, [item.field]: item.message }), {}));
++      message.warning('请检查受益人信息');
++      return;
++    }
++    const user = store.getModelState('user');
++    const userName = user.username || user.userId || '';
++    const payload = relatedInfoPayload({ ...values, client_id: clientId,
++      related_type: '5', organ_flag: '0', data_status: '0',
++      create_user: values.create_user || userName, update_user: userName });
++    setBusy(true);
++    try {
++      const result = mode === 'add'
++        ? await services.saveBenefitInfo(payload)
++        : await services.updateBenefitInfo(payload);
++      if (!result || !result.success) throw new Error((result && (result.msg || result.message)) || '保存失败');
++      if (!(Number(result.data) > 0)) throw new Error('未保存任何受益人记录');
++      message.success(mode === 'add' ? '添加成功' : '修改成功');
++      setVisible(false);
++      const latest = await refresh(mode === 'edit');
++      if (nextEntry) {
++        if (!requireBase(base, latest)) return;
++        setDraft(newBenefitDraft(base, dictData));
++        setMode('add');
++        setErrors({});
++        setVisible(true);
++      }
++    } catch (error) { message.error(error.message || '保存失败'); }
++    finally { setBusy(false); }
++  };
++
++  const remove = record => Modal.confirm({
++    title: '确认删除该受益所有人？',
++    content: record.related_name,
++    onOk: async () => {
++      try {
++        const result = await services.deleteBenefitInfo({
++          clientId, relatedId: record.related_id, relatedType: '5', organFlag: '0',
++          dataStatus: record.data_status || '0'
++        });
++        if (!result || !result.success || Number(result.data) <= 0) throw new Error((result && result.message) || '删除失败');
++        message.success('删除成功');
++        await refresh();
++      } catch (error) { message.error(error.message || '删除失败'); }
++    }
++  });
++
++  const renderControl = field => {
++    const value = draft[field.key];
++    if (field.key === 'related_name' && mode === 'add') {
++      return <AutoComplete size="small" value={value || ''} allowClear
++        dataSource={existingPeople.map(person => person.related_name)}
++        filterOption={(input, option) => option.props.children.toLowerCase().includes(input.toLowerCase())}
++        loading={nameLoading} placeholder="请选择或手动输入姓名" style={{ width: '100%' }}
++        onFocus={loadExistingPeople} onChange={name => changeField(field, name)} onSelect={selectExistingPerson} />;
++    }
++    if (field.type === 'date') return <div>
++      {field.key !== 'id_begindate' && field.key !== 'id_enddate' &&
++        <div className={styles.dateHint}>如需手动填写，请按照“1990-01-01”的格式填写</div>}
++      <DatePicker size="small" value={value ? moment(value, 'YYYY-MM-DD') : null} format="YYYY-MM-DD"
++        placeholder={field.key === 'id_begindate' ? '开始日期' : (field.key === 'id_enddate' ? '结束日期' : '请选择日期')}
++        onChange={(_, text) => changeField(field, text)} style={{ width: '100%' }} />
++      {field.key === 'id_enddate' && <Button type="link" size="small"
++        onClick={() => changeField(field, '2100-12-31')}>长期</Button>}
++    </div>;
++    if (field.type === 'ratio') return <InputNumber size="small" min={25} max={100} step={1} precision={2}
++      value={value === '' ? undefined : value} onChange={number => changeField(field, number)} style={{ width: '100%' }} />;
++    if (field.type === 'select' || field.type === 'multi') {
++      let list = dictData[field.dict] || [];
++      if (field.key === 'bnf_type') {
++        list = benefitTypeOptions(dictData, base?.company_type);
++      }
++      if (field.key === 'seniormgrpos' && (draft.bnf_type.includes('NA4') || draft.bnf_type.includes('NB4'))) {
++        const allowed = draft.bnf_type.includes('NA4') ? ['10', '11', '12', '13', '15'] : ['14', '15'];
++        list = allowed.map(code => list.find(item => String(item.k) === code)).filter(Boolean);
++      }
++      return <Select size="small" value={value === '' || value == null ? undefined : value} allowClear showSearch
++        dropdownClassName={styles.optionDropdown}
++        mode={field.type === 'multi' ? 'multiple' : undefined} optionFilterProp="children"
++        disabled={field.readOnly} style={{ width: '100%' }} placeholder="请选择" onChange={selected => changeField(field, selected || (field.type === 'multi' ? [] : ''))}>
++        {list.map(item => <Option key={String(item.k)} value={String(item.k)}
++          disabled={field.key === 'bnf_type' && (item.disabled === true || (
++            !(draft.bnf_type || []).includes(String(item.k)) &&
++            !normalizeBnfTypeSelection((draft.bnf_type || []).concat(String(item.k))).includes(String(item.k))
++          ))}>
++          {item.v}
++        </Option>)}
++      </Select>;
++    }
++    if (field.type === 'textarea') return <Input.TextArea rows={2} placeholder="请输入" value={value || ''} onChange={event => changeField(field, event.target.value)} />;
++    return <Input size="small" placeholder="请输入" value={value || ''}
++      disabled={field.key === 'related_name' && mode === 'edit'}
++      onChange={event => changeField(field, event.target.value)} />;
++  };
++
++  const formFields = benefitFields(draft, special, base || {}, dictData).reduce((result, field) => {
++    result[field.key] = field;
++    return result;
++  }, {});
++  const renderFormItem = (field, showLabel = true) => {
++    return <Form.Item label={showLabel ? field.label : undefined} required={field.required}
++      validateStatus={errors[field.key] ? 'error' : undefined} help={errors[field.key]}>
++      {renderControl(field)}
++    </Form.Item>;
++  };
++
++  const getCardFields = item => {
++    const fields = benefitFields(item, special, base || {}, dictData);
++    const fieldsByKey = new Map(fields.map(field => [field.key, field]));
++    const order = new Set([
++      'bnf_type',
++      ...benefitOwnershipSections(item.bnf_type).flatMap(group => group.fields),
++      ...fields.map(field => field.key).filter(key => !cardPersonalOrder.includes(key)),
++      ...cardPersonalOrder
++    ]);
++    order.delete('related_name');
++    if (!item.bnf_type?.length) order.delete('bnf_type');
++    return Array.from(order, key => fieldsByKey.get(key)).filter(Boolean);
++  };
++
++  const columns = [
++    { title: '序号', width: 55, render: (_, item, index) => index + 1 },
++    { title: '姓名', dataIndex: 'related_name', width: 110 },
++    { title: '性别', width: 80, render: (_, item) => benefitValue(item, { key: 'gender', dict: 'benefit_gender_list' }, dictData) },
++    { title: '受益所有权类型', width: 260, render: (_, item) => benefitValue(item,
++      { key: 'bnf_type', type: 'multi', dict: 'bnf_type_new_list' }, dictData) },
++    { title: '国籍', width: 100, render: (_, item) => benefitValue(item, { key: 'nationality', dict: 'nationality_list' }, dictData) },
++    { title: '出生日期', dataIndex: 'birthday', width: 115 },
++    { title: '证件类型', width: 150, render: (_, item) => benefitValue(item, { key: 'id_type', dict: 'id_type_gr_list' }, dictData) },
++    { title: '证件号码', dataIndex: 'id_no', width: 185 },
++    { title: '证件有效期', width: 225, render: (_, item) => (item.id_begindate || '-') + ' 至 ' + (item.id_enddate || '-') },
++    { title: '手机', dataIndex: 'mobno1', width: 135 },
++    { title: '固定电话', dataIndex: 'mobno2', width: 135 },
++    { title: '联系地址', dataIndex: 'address', width: 200 }
++  ];
++
++  return <Card id={props.id || 'beneficialOwner'} className="box-card" title="受益所有人"
++    extra={editable && <div className={styles.actions}>
++      {base === null && <Button size="small" onClick={changeBase}>
++        {needsSupplement ? '补录受益人基础信息' : '基础信息添加'}
++      </Button>}
++      <Button type="primary" size="small" loading={busy} onClick={() => open()}>添加</Button>
++    </div>}>
++    {base && !needsSupplement && <Card size="small" title="受益人基础信息" className={styles.baseCard}
++      extra={editable && <span><Button type="link" size="small" onClick={deleteBase}>删除</Button>
++        <Button type="link" size="small" onClick={changeBase}>编辑</Button></span>}>
++      <Row gutter={24}>{benefitBaseFields.map(field => <Col span={8} key={field.key}>
++        <div className={styles.label}>{field.label}</div><div className={styles.value}>{benefitValue(base, field, dictData)}</div>
++      </Col>)}</Row>
++    </Card>}
++    {!rows.length && <div className={styles.empty}>暂无受益人信息</div>}
++    {rows.length > 0 && <div className={styles.listTitle}>受益人信息</div>}
++    {rows.map(item => <Card key={item.related_id} size="small" className={styles.personCard}
++      title={<span>{item.related_name || '-'} <Tag color="green">自然人</Tag></span>}
++      extra={editable && <span><Button type="link" size="small" onClick={() => remove(item)}>删除</Button>
++        <Button type="link" size="small" loading={busy} onClick={() => open(item)}>编辑</Button></span>}>
++      <Row gutter={24}>{getCardFields(item).map(field =>
++        <Col span={field.wide ? 24 : 8} key={field.key} className={styles.displayField}>
++          <span className={styles.label}>{field.label}：</span><span className={styles.value}>{benefitValue(item, field, dictData)}</span>
++        </Col>)}</Row>
++    </Card>)}
++    <RelatedPerson {...props} relatedInfo={[]} relatedType="5" editable={false} attachmentOnly />
++
++    <Modal title="受益人基础信息" visible={baseVisible} width="80%" maskClosable={false}
++      confirmLoading={baseSaving} cancelButtonProps={{ disabled: baseSaving }}
++      onCancel={() => { if (!baseSaving) setBaseVisible(false); }} onOk={saveBase}>
++      <Form layout="vertical">
++        <Row gutter={24}><Col span={12}>
++          <Form.Item label="企业性质" required validateStatus={errors.company_type ? 'error' : undefined} help={errors.company_type}>
++            <Select value={baseDraft.company_type || undefined} showSearch optionFilterProp="children" allowClear
++              style={{ width: '100%' }} onChange={value => {
++                setBaseDraft({ ...baseDraft, company_type: value || '', bo_type: getBenefitBoType(value) });
++                setErrors({});
++              }}>
++              {orderedBenefitCompanies(dictData.benefit_company_no_list || []).map(item =>
++                <Option key={String(item.k)} value={String(item.k)}>{item.v}</Option>)}
++            </Select>
++          </Form.Item>
++        </Col><Col span={12}><Form.Item label="受益所有人是否需识别">
++          <Select disabled value={baseDraft.bo_type || undefined} placeholder="根据企业性质自动生成" style={{ width: '100%' }}>
++            {(dictData.benefit_flag_list || []).map(item => <Option key={String(item.k)} value={String(item.k)}>{item.v}</Option>)}
++          </Select>
++        </Form.Item></Col></Row>
++        <div className={styles.warning}>如适用才勾选，请谨慎选择</div>
++        {['01', '02'].map(value => <div key={value} className={styles.radio}>
++          <Radio checked={baseDraft.full_info_flag === value} onClick={() => {
++            setBaseDraft({ ...baseDraft, full_info_flag: baseDraft.full_info_flag === value ? '' : value });
++          }}>{benefitValue({ full_info_flag: value }, { key: 'full_info_flag' }, dictData)}</Radio>
++        </div>)}
++        {baseDraft.full_info_flag === '01' && <div className={styles.warning}>
++          <div>1、国有企业为经官方信息验证并确认属于国有独资公司、国有控股公司、全民所有制企业。</div>
++          <div>2、勾选后，至少填写姓名、性别、国籍、出生日期。</div>
++          <div>3、底稿6-1 受益所有人身份证明文件的复印件请上传用于身份识别的照片。</div>
++        </div>}
++        {baseDraft.full_info_flag === '02' && <div className={styles.warning}>
++          勾选后，新客户仍为草稿状态，不进入审核流程；老客户自动设为强限制客户。
++        </div>}
++      </Form>
++    </Modal>
++
++    <Modal title={mode === 'add' ? '新增受益所有人' : '修改受益所有人'} visible={visible} width="80%"
++      className={styles.benefitDialog} style={{ top: '6vh' }}
++      maskClosable={false} destroyOnClose onCancel={() => { if (!busy) setVisible(false); }}
++      footer={[
++        <Button key="cancel" disabled={busy} onClick={() => setVisible(false)}>取消</Button>,
++        <Button key="next" type="primary" loading={busy} onClick={() => submit(true)}>提交并录入下一条</Button>,
++        <Button key="submit" type="primary" loading={busy} onClick={() => submit(false)}>提交</Button>
++      ]}>
++      <Spin spinning={busy}>
++        <div className={styles.listTitle}>已有受益人信息</div>
++        <Table className={styles.existingTable} columns={columns} dataSource={rows} rowKey="related_id" size="small" bordered
++          locale={{ emptyText: '暂无受益人信息' }}
++          pagination={false} loading={listLoading} scroll={{ x: 1800, y: 240 }} />
++        <Form layout="vertical" className={styles.form}>
++          <Row gutter={24}><Col span={24}>{renderFormItem(formFields.bnf_type)}</Col></Row>
++          {benefitOwnershipSections(draft.bnf_type).map(group => {
++            const fields = <Row gutter={24}>{group.fields.filter(key => formFields[key]).map(key =>
++              <Col key={key} span={formSpans[key] || 8} className={styles.singleField}>
++                {renderFormItem(formFields[key])}
++              </Col>
++            )}</Row>;
++            const title = benefitValue({ bnf_type: group.codes }, formFields.bnf_type, dictData);
++            return draft.bnf_type.length >= 2 ?
++              <Card key={group.fields[0]} size="small" title={title} className={styles.baseCard}>{fields}</Card> :
++              <React.Fragment key={group.fields[0]}>{fields}</React.Fragment>;
++          })}
++          {formGroups.map((group, index) => {
++            const keys = group.filter(key => key === 'id_validity' || formFields[key]);
++            if (!keys.length) return null;
++            return <Row gutter={24} key={index}>
++              {keys.map(key => {
++                if (key === 'id_validity') return <Col span={8} key={key} className={styles.singleField}>
++                  <Form.Item label="证件有效期" required={formFields.id_begindate.required || formFields.id_enddate.required}>
++                    <div className={styles.dateHint}>如需手动填写，请按照“1990-01-01”的格式填写</div>
++                    <div className={styles.dateRange}>
++                      {renderFormItem(formFields.id_begindate, false)}
++                      <span>~</span>
++                      {renderFormItem(formFields.id_enddate, false)}
++                    </div>
++                  </Form.Item>
++                </Col>;
++                const span = formSpans[key] || 8;
++                return <Col span={span} key={key}
++                  className={span === 24 ? styles.fullField : (span === 16 ? styles.doubleField : styles.singleField)}>
++                  {renderFormItem(formFields[key])}
++                </Col>;
++              })}
++            </Row>;
++          })}
++        </Form>
++      </Spin>
++    </Modal>
++  </Card>;
++}
++export default BeneficialOwner;
+diff --git a/src/pages/ibcm001/components/BeneficialOwner/index.module.less b/src/pages/ibcm001/components/BeneficialOwner/index.module.less
+new file mode 100644
+index 0000000..a974c58
+--- /dev/null
++++ b/src/pages/ibcm001/components/BeneficialOwner/index.module.less
+@@ -0,0 +1,39 @@
++.actions { display: flex; gap: 8px; }
++.baseCard, .personCard { margin-bottom: 12px; }
++.label { color: #606266; font-weight: 600; white-space: normal; overflow-wrap: break-word; }
++.value { color: #606266; white-space: normal; word-break: break-all; }
++.displayField { margin-bottom: 10px; }
++.empty { color: #8d8b8b; text-align: center; padding: 24px; }
++.warning { color: #f56c6c; line-height: 1.6; margin: 12px 0; }
++.radio { margin: 10px 0; :global(.ant-radio-wrapper) { white-space: normal; } }
++.listTitle { font-size: 14px; font-weight: 600; margin-bottom: 8px; }
++.form { margin-top: 16px;
++  :global(.ant-form-item-label) { white-space: normal; line-height: 1.5; min-height: 24px; }
++  :global(.ant-form-item) { margin-bottom: 18px; }
++  :global(.ant-select-selection__choice) { white-space: normal; height: auto; }
++  :global(.ant-input), :global(.ant-select-selection--single), :global(.ant-input-number) { height: 28px; }
++  :global(.ant-select-selection__rendered), :global(.ant-input-number-input) { line-height: 26px; }
++  :global(.ant-input-number-input) { height: 26px; }
++  :global(.ant-select-selection--multiple) { min-height: 28px; }
++}
++.benefitDialog {
++  padding-bottom: 0;
++  :global(.ant-modal-content) { max-height: 88vh; display: flex; flex-direction: column; }
++  :global(.ant-modal-header), :global(.ant-modal-footer) { flex-shrink: 0; }
++  :global(.ant-modal-body) { flex: 1; min-height: 0; overflow-y: auto; padding: 20px; }
++}
++.singleField :global(.ant-form-item-control-wrapper) { max-width: 345px; }
++.doubleField :global(.ant-form-item-control-wrapper) { max-width: 830px; }
++.fullField :global(.ant-form-item-control-wrapper) { max-width: 1320px; }
++.dateRange {
++  display: flex; gap: 8px;
++  > :global(.ant-form-item) { flex: 1; min-width: 0; margin-bottom: 0; }
++  > span { line-height: 28px; }
++  :global(.ant-calendar-picker) { width: 100%; }
++}
++.dateHint { color: #f56c6c; font-size: 12px; line-height: 1.5; margin-bottom: 4px; }
++.existingTable {
++  :global(.ant-table-thead > tr > th) { background: #edf3fe; }
++  :global(.ant-table) { font-size: 12px; }
++}
++.optionDropdown :global(.ant-select-dropdown-menu-item) { white-space: normal; word-break: break-all; line-height: 1.5; }
+diff --git a/src/pages/ibcm001/components/FxqSpecial/index.js b/src/pages/ibcm001/components/FxqSpecial/index.js
+index d6a3deb..ddb04ec 100644
+--- a/src/pages/ibcm001/components/FxqSpecial/index.js
++++ b/src/pages/ibcm001/components/FxqSpecial/index.js
+@@ -435,7 +435,9 @@ const FxqSpecial = forwardRef(({ basicInfo, dictData, clientId, editable = false
+     };
+ 
+     return (
+-        <Card className="box-card" id="fxqSpecial" title="反洗钱特殊情况">
++        <Card className="box-card" id="fxqSpecial" title={<span>反洗钱特殊情况
++          <span style={{ color: '#f56c6c', fontSize: 14, fontWeight: 'normal' }}>（根据外规营业执照必须提交，此处特殊情况仅针对除营业执照、受益所有人之外的信息和底稿不完善）</span>
++        </span>}>
+ 
+             {/* 反洗钱特殊情况申请 */}
+             <div style={{ marginTop: '20px', padding: '20px' }}>
+diff --git a/src/pages/ibcm001/components/PDFExporter/index.js b/src/pages/ibcm001/components/PDFExporter/index.js
+index 86349ce..f5288e3 100644
+--- a/src/pages/ibcm001/components/PDFExporter/index.js
++++ b/src/pages/ibcm001/components/PDFExporter/index.js
+@@ -1,4 +1,5 @@
+ import React from 'react';
++import { benefitBaseFields, benefitFields, benefitValue } from '../../utils/beneficiary';
+ 
+ // ============ 样式注入 ============
+ const styleSheet = `
+@@ -148,6 +149,7 @@ const PDFContent = React.forwardRef((props, ref) => {
+     relatedInfo3 = [],
+     relatedInfo4 = [],
+     relatedInfo5 = [],
++    benefitBase,
+     organFlag = '1',
+     dictData = {},
+     visible = false
+@@ -432,34 +434,34 @@ const PDFContent = React.forwardRef((props, ref) => {
+ 
+   // 渲染受益所有人
+   const renderBeneficiary = () => {
+-    return renderPersonList('受益所有人信息', relatedInfo5, (item) => (
+-      <>
+-        <div className="pdf-table-row">
+-          <div className="pdf-cell-label pdf-col-3">受益所有人姓名</div>
+-          <div className="pdf-cell-value pdf-col-5">{item.related_name || '-'}</div>
+-          <div className="pdf-cell-label pdf-col-3">{item.organ_flag === '1' ? '国家或地区' : '国籍'}</div>
+-          <div className="pdf-cell-value pdf-col-5">{formatDictMap(dictData, 'nationality_list', item.nationality)}</div>
+-          <div className="pdf-cell-label pdf-col-3">证件类型</div>
+-          <div className="pdf-cell-value pdf-col-5">{formatDictMap(dictData, 'id_type_list', item.id_type)}</div>
++    const base = benefitBase || {};
++    const baseOnly = relatedInfo5.length === 0 && !!benefitBase;
++    const title = baseOnly ? '受益人基础信息' : '受益所有人信息';
++    return renderPersonList(title, baseOnly ? [base] : relatedInfo5, item => {
++      const fields = baseOnly ? benefitBaseFields :
++        benefitBaseFields.concat(benefitFields(item, false, base, dictData));
++      const groups = [];
++      fields.forEach(field => {
++        const last = groups[groups.length - 1];
++        if (field.wide || !last || last.length === 3 || last[0].wide) groups.push([field]);
++        else last.push(field);
++      });
++      return groups.map((group, index) => (
++        <div className="pdf-table-row" key={index}>
++          {group.map(field => (
++            <React.Fragment key={field.key}>
++              <div className="pdf-cell-label pdf-col-3" style={{
++                whiteSpace: 'normal', wordBreak: 'break-all', overflowWrap: 'break-word', lineHeight: 1.5
++              }}>{field.label}</div>
++              <div className="pdf-cell-value" style={{
++                width: group.length === 1 ? '87.5%' : (group.length === 2 ? '37.5%' : '20.83%'),
++                whiteSpace: 'normal', wordBreak: 'break-all'
++              }}>{benefitValue(benefitBaseFields.includes(field) ? base : item, field, dictData)}</div>
++            </React.Fragment>
++          ))}
+         </div>
+-        <div className="pdf-table-row">
+-          <div className="pdf-cell-label pdf-col-3">证件号码</div>
+-          <div className="pdf-cell-value pdf-col-5">{item.id_no || '-'}</div>
+-          <div className="pdf-cell-label pdf-col-3">证件有效期期限</div>
+-          <div className="pdf-cell-value pdf-col-5">{item.id_begindate || '-'}至{item.id_enddate || '-'}</div>
+-          <div className="pdf-cell-label pdf-col-3">出生年月</div>
+-          <div className="pdf-cell-value pdf-col-5">{item.birthday || '-'}</div>
+-        </div>
+-        <div className="pdf-table-row">
+-          <div className="pdf-cell-label pdf-col-3">股权/表决权比例</div>
+-          <div className="pdf-cell-value pdf-col-5">{item.shareholding_ratio ? `${item.shareholding_ratio}%` : '-'}</div>
+-          <div className="pdf-cell-label pdf-col-3">受益所有人类型</div>
+-          <div className="pdf-cell-value pdf-col-5">{formatDictMap(dictData, 'beneficiary_list', item.beneficiary)}</div>
+-          <div className="pdf-cell-label pdf-col-3">联系地址</div>
+-          <div className="pdf-cell-value pdf-col-5">{item.address || '-'}</div>
+-        </div>
+-      </>
+-    ));
++      ));
++    });
+   };
+ 
+   return (
+@@ -520,4 +522,4 @@ const PDFContent = React.forwardRef((props, ref) => {
+   );
+ });
+ 
+-export default PDFContent;
+\ No newline at end of file
++export default PDFContent;
+diff --git a/src/pages/ibcm001/components/RelatedPerson/index.js b/src/pages/ibcm001/components/RelatedPerson/index.js
+index b5ba59c..be11803 100644
+--- a/src/pages/ibcm001/components/RelatedPerson/index.js
++++ b/src/pages/ibcm001/components/RelatedPerson/index.js
+@@ -4,6 +4,7 @@ import { Resizable } from 'react-resizable';
+ import 'react-resizable/css/styles.css';
+ import moment from 'moment';
+ import services from '../../services/index';
++import { normalizeRelatedInfo, relatedInfoPayload } from '../../utils/beneficiary';
+ import store from '@/store';
+ import useFilePreviewWindow from '@/hooks/useFilePreviewWindow';
+ 
+@@ -33,6 +34,7 @@ const ResizeableTitle = (props) => {
+ function RelatedPerson({
+     title,
+     id,
++    attachmentOnly = false,
+     relatedType,
+     relatedInfo = [],
+     attachments = [],
+@@ -181,6 +183,16 @@ function RelatedPerson({
+         return item ? item.v : '-';
+     };
+ 
++    const formatCertificateType = record => {
++        const code = String(record.id_type ?? record.idType ?? '').trim();
++        if (!code) return '-';
++        const dictType = String(record.organ_flag ?? record.organFlag) === '1' ?
++            'id_type_jg_list' : 'id_type_gr_list';
++        const options = (dictData[dictType] || []).concat(dictData.id_type_list || []);
++        const option = options.find(item => String(item.k).trim() === code);
++        return option?.v || '-';
++    };
++
+     // 响应附件刷新事件
+ 
+     // 重新加载所有关联人信息的函数
+@@ -222,30 +234,7 @@ function RelatedPerson({
+             const allRelatedInfo = {};
+             results.forEach((result, index) => {
+                 // 添加字段名映射，将驼峰式转换为下划线式
+-                const mappedData = result.data.map(item => ({
+-                        address: item.address,
+-                        beneficiary: item.beneficiary,
+-                        birthday: item.birthday,
+-                        client_id: item.clientId,
+-                        create_time: item.createTime,
+-                        create_user: item.createUser,
+-                        id_begindate: item.idBegindate,
+-                        id_enddate: item.idEnddate,
+-                        id_no: item.idNo,
+-                        id_type: item.idType,
+-                        is_government_dept: item.isGovernmentDept || item.isGovermentDept,
+-                        nationality: item.nationality,
+-                        object_id: item.objectId,
+-                        organ_flag: item.organFlag,
+-                        related_id: item.relatedId,
+-                        related_name: item.relatedName,
+-                        related_type: item.relatedType,
+-                        shareholding_ratio: item.shareholdingRatio,
+-                        update_time: item.updateTime,
+-                        update_user: item.updateUser,
+-                        data_status: item.dataStatus,
+-                        mobno1: item.mobno1
+-                    }));
++                const mappedData = result.data.map(normalizeRelatedInfo);
+                 allRelatedInfo[typeKeys[index]] = mappedData;
+             });
+ 
+@@ -410,8 +399,9 @@ function RelatedPerson({
+ 
+             if (response && response.success && response.data) {
+                 const items = Array.isArray(response.data) ? response.data : JSON.parse(response.data || '[]');
+-                const batchList = items.map(pItem => {
++                const batchList = items.filter(item => String(item.relatedType || item.related_type) !== '5').map(pItem => {
+                     const mappedItem = {
++                        ...relatedInfoPayload(normalizeRelatedInfo(pItem)),
+                         clientId: pItem.clientId,
+                         relatedId: pItem.relatedId,
+                         relatedType: pItem.relatedType,
+@@ -624,30 +614,7 @@ function RelatedPerson({
+                             if (selectResponse && selectResponse.success && selectResponse.data) {
+                                 // 添加字段名映射，将驼峰式转换为下划线式
+                                 const rawData = Array.isArray(selectResponse.data) ? selectResponse.data : JSON.parse(selectResponse.data || '[]');
+-                                const mappedData = rawData.map(item => ({
+-                                    address: item.address,
+-                                    beneficiary: item.beneficiary,
+-                                    birthday: item.birthday,
+-                                    client_id: item.clientId,
+-                                    create_time: item.createTime,
+-                                    create_user: item.createUser,
+-                                    id_begindate: item.idBegindate,
+-                                    id_enddate: item.idEnddate,
+-                                    id_no: item.idNo,
+-                                    id_type: item.idType,
+-                                    is_government_dept: item.isGovernmentDept || item.isGovermentDept,
+-                                    nationality: item.nationality,
+-                                    object_id: item.objectId,
+-                                    organ_flag: item.organFlag,
+-                                    related_id: item.relatedId,
+-                                    related_name: item.relatedName,
+-                                    related_type: item.relatedType,
+-                                    shareholding_ratio: item.shareholdingRatio,
+-                                    update_time: item.updateTime,
+-                                    update_user: item.updateUser,
+-                                    data_status: item.dataStatus,
+-                                    mobno1: item.mobno1
+-                                }));
++                                const mappedData = rawData.map(normalizeRelatedInfo);
+ 
+                                 // 将数据传递给父组件
+                                 setTimeout(() => {
+@@ -720,9 +687,10 @@ function RelatedPerson({
+                 const createUser = userInfo?.username || userInfo?.userId || '';
+ 
+                 // 调用更新接口 - 根据后端接口文档调整参数格式
+-                const updateResponse = await services.updateOrganEntity({
++                const updateResponse = await services.updateRelatedEntity({
+                     clientId: clientId,
+                     relatedName: baseParams.relatedName,
++                    sourceRelatedId: currentRecord.related_id || currentRecord.relatedId,
+                     organEntityList: updatedBatchList,
+                     createUser: createUser
+                 });
+@@ -964,6 +932,34 @@ function RelatedPerson({
+         }
+     ];
+ 
++    const attachmentContent = (
++                <div style={{ marginTop: '16px', paddingTop: '16px', borderTop: '1px solid #f0f0f0' }}>
++                    <h3 style={{ marginBottom: '10px', fontSize: '14px', color: '#303133' }}>
++                        附件信息&nbsp;
++                        <Tooltip placement="right" title={
++                            relatedType === '1' ? '请上传法定代表人身份证明文件的复印件' :
++                            relatedType === '2' ? '请上传营业执照复印件（控股股东如为非自然人-公司）、控股股东身份证明文件的复印件（如为自然人）' :
++                            relatedType === '3' ? '请上传营业执照复印件（实际控制人如为非自然人-公司）、实际控制人身份证明文件的复印件（如为自然人）' :
++                            relatedType === '4' ? '请上传授权代表人身份证明文件的复印件、授权委托书（授权代表人非法代时适用）' :
++                            relatedType === '5' ? '请上传受益所有人的身份证明文件的复印件；确认受益所有人的证明文件，包括但不限于股权架构图、公司章程、委托持股协议、一致行动协议、表决权差异安排协议、任命文件等；关于股权/表决权等比例计算的说明（如涉及比例）；在受益所有人信息查询管理系统（BOMIS系统）备案的信息截图（如有）。' :
++                            ''
++                        }>
++                            <Icon type="question-circle" />
++                        </Tooltip>
++                    </h3>
++                    <Table
++                        dataSource={attachments}
++                        columns={attachmentColumns}
++                        components={attachmentTableComponents}
++                        pagination={false}
++                        size="small"
++                        className="related-person-attachment-table"
++                        scroll={{ x: 770 }}
++                    />
++                </div>
++    );
++    if (attachmentOnly) return attachmentContent;
++
+     if (relatedInfo.length === 0 && !editable) {
+         return (
+             <Card className="box-card" id={id} title={title}>
+@@ -1037,7 +1033,7 @@ function RelatedPerson({
+                                 <span style={{ color: '#909399', fontWeight: '500', marginRight: '8px' }}>
+                                     证件类型:
+                                 </span>
+-                                {formatDictMap('id_type_list', item.id_type) || '-'}
++                                {formatCertificateType(item)}
+                             </Col>
+                             <Col span={8}>
+                                 <span style={{ color: '#909399', fontWeight: '500', marginRight: '8px' }}>
+@@ -1116,30 +1112,7 @@ function RelatedPerson({
+ 
+             {/* 附件信息 */}
+             {
+-                <div style={{ marginTop: '16px', paddingTop: '16px', borderTop: '1px solid #f0f0f0' }}>
+-                    <h3 style={{ marginBottom: '10px', fontSize: '14px', color: '#303133' }}>
+-                        附件信息&nbsp;
+-                        <Tooltip placement="right" title={
+-                            relatedType === '1' ? '请上传法定代表人身份证明文件的复印件' :
+-                            relatedType === '2' ? '请上传营业执照复印件（控股股东如为非自然人-公司）、控股股东身份证明文件的复印件（如为自然人）' :
+-                            relatedType === '3' ? '请上传营业执照复印件（实际控制人如为非自然人-公司）、实际控制人身份证明文件的复印件（如为自然人）' :
+-                            relatedType === '4' ? '请上传授权代表人身份证明文件的复印件、授权委托书（授权代表人非法代时适用）' :
+-                            relatedType === '5' ? '请上传受益所有人的身份证明文件的复印件；确认受益所有人的证明文件，包括但不限于股权架构图、公司章程、委托持股协议、一致行动协议、表决权差异安排协议、任命文件等；关于股权/表决权等比例计算的说明（如涉及比例）；在受益所有人信息查询管理系统（BOMIS系统）备案的信息截图（如有）。' :
+-                            ''
+-                        }>
+-                            <Icon type="question-circle" />
+-                        </Tooltip>
+-                    </h3>
+-                    <Table
+-                        dataSource={attachments}
+-                        columns={attachmentColumns}
+-                        components={attachmentTableComponents}
+-                        pagination={false}
+-                        size="small"
+-                        className="related-person-attachment-table"
+-                        scroll={{ x: 770 }}
+-                    />
+-                </div>
++                attachmentContent
+             }
+ 
+             {/* 编辑/添加关联人弹窗 */}
+@@ -1675,4 +1648,4 @@ function RelatedPerson({
+ };
+ 
+ // 使用Form.create()包装组件以获取form实例
+-export default Form.create()(RelatedPerson);
+\ No newline at end of file
++export default Form.create()(RelatedPerson);
+diff --git a/src/pages/ibcm001/services/index.tsx b/src/pages/ibcm001/services/index.tsx
+index 5f63f65..3b53fb5 100644
+--- a/src/pages/ibcm001/services/index.tsx
++++ b/src/pages/ibcm001/services/index.tsx
+@@ -11,6 +11,50 @@ import store from '@/store';
+ 
+ 
+ export default {
++  // 二期受益人字段随每次弹窗提交写入临时表；不依赖核验接口。
++  async selectBenefitInfo(params) {
++    return this.selectRelatedInfo({ ...params, relatedType: '5', dataType: '1' });
++  },
++  async saveBenefitInfo(data) {
++    return this.saveOrganEntity([{ ...data, relatedType: '5', organFlag: '0' }]);
++  },
++  async saveBenefitBaseInfo(data) {
++    return await request({
++      url: 'thfxq/saveBenefitBaseInfo',
++      method: 'POST',
++      headers: { 'Content-Type': 'application/json' },
++      data
++    });
++  },
++  async selectBenefitBaseInfo(params) {
++    return request({ url: 'thfxq/selectBenefitBaseInfo', method: 'GET', params });
++  },
++  async deleteBenefitBaseInfo(data) {
++    return request({ url: 'thfxq/deleteBenefitBaseInfo', method: 'POST',
++      headers: { 'Content-Type': 'application/json' }, data });
++  },
++  async updateBenefitInfo(data) {
++    return await request({
++      url: 'thfxq/updateBenefitInfo',
++      method: 'POST',
++      headers: { 'Content-Type': 'application/json' },
++      data: { ...data, relatedType: '5', organFlag: '0' }
++    });
++  },
++  async deleteBenefitInfo(data) {
++    return this.deleteOrganEntity({ ...data, relatedType: '5', organFlag: '0' });
++  },
++  // 此专用入口只维护非受益人角色，避免同名删除重插波及受益人。
++  async updateRelatedEntity(data) {
++    return await request({
++      url: 'thfxq/updateRelatedEntity',
++      method: 'POST',
++      headers: { 'Content-Type': 'application/json' },
++      data
++    });
++  },
++
++
+   async selectDict(data) {
+     return await request({
+       url: 'thfxq/selectDict',
+@@ -480,4 +524,4 @@ export default {
+       data
+     });
+   }
+-}
+\ No newline at end of file
++}
+diff --git a/src/pages/ibcm001/utils/beneficiary.js b/src/pages/ibcm001/utils/beneficiary.js
+new file mode 100644
+index 0000000..b90d775
+--- /dev/null
++++ b/src/pages/ibcm001/utils/beneficiary.js
+@@ -0,0 +1,326 @@
++const aliases = {
++  client_id: 'clientId', related_id: 'relatedId', related_type: 'relatedType',
++  related_name: 'relatedName', organ_flag: 'organFlag', id_type: 'idType', id_no: 'idNo',
++  id_begindate: 'idBegindate', id_enddate: 'idEnddate', is_government_dept: 'isGovernmentDept',
++  object_id: 'objectId', create_user: 'createUser', create_time: 'createTime',
++  update_user: 'updateUser', update_time: 'updateTime', data_status: 'dataStatus',
++  shareholding_ratio: 'shareholdingRatio', company_type: 'companyType',
++  bo_type: 'boType', full_info_flag: 'fullInfoFlag', bnf_type: 'bnfType',
++  benefit_start_date: 'benefitStartDate', benefit_end_date: 'benefitEndDate',
++  seniormgrcn_start_date: 'seniormgrcnStartDate', seniormgrcn_end_date: 'seniormgrcnEndDate'
++};
++
++const ownershipKeys = [
++  'gender', 'mobno2', 'actctrl', 'acthdrat', 'shareratiostartdate', 'shareratioenddate',
++  'actctrlcpny', 'actctrltype', 'obtainactdate', 'terminationactdate', 'actotherforms',
++  'actconuppermarket', 'actconupperentname', 'actconuniscid', 'pribenfit',
++  'actownerprofitratio', 'profitratiostartdate', 'profitratioenddate',
++  'actownerprofitratiovote', 'profitratiovotestartdate', 'profitratiovoteenddate',
++  'seniormgr', 'seniormgrpos', 'actdailymgmtpostother', 'seniormgrcn', 'seniormgrposcn',
++  'ownerrightmgmtpostother'
++];
++const multiKeys = ['bnf_type', 'actctrltype', 'seniormgrpos', 'seniormgrposcn'];
++
++export const toBenefitCodes = value => Array.isArray(value) ? value.slice() :
++  (value == null || value === '' ? [] : String(value).split(',').map(code => code.trim()).filter(Boolean));
++
++export const benefitDate = value => {
++  if (!value) return '';
++  const text = String(value);
++  return /^\d{8}$/.test(text) ? text.replace(/^(\d{4})(\d{2})(\d{2})$/, '$1-$2-$3') : text.slice(0, 10);
++};
++
++// 接口入口统一转成页面使用的下划线字段；保留旧字段，防止维护其他角色时丢数据。
++export function normalizeRelatedInfo(row) {
++  const result = { ...row };
++  Object.keys(aliases).forEach(key => {
++    result[key] = row[key] !== undefined ? row[key] : row[aliases[key]];
++  });
++  result.is_government_dept = result.is_government_dept || row.isGovermentDept;
++  ownershipKeys.forEach(key => { result[key] = row[key] == null ? '' : row[key]; });
++  multiKeys.forEach(key => {
++    result[key] = toBenefitCodes(result[key + '_str'] || result[key]);
++    result[key + '_str'] = result[key].join(',');
++  });
++  ['birthday', 'id_begindate', 'id_enddate', 'shareratiostartdate', 'shareratioenddate',
++    'profitratiostartdate', 'profitratioenddate', 'profitratiovotestartdate', 'profitratiovoteenddate',
++    'obtainactdate', 'terminationactdate', 'benefit_start_date', 'benefit_end_date',
++    'seniormgrcn_start_date', 'seniormgrcn_end_date'].forEach(key => { result[key] = benefitDate(result[key]); });
++  return result;
++}
++
++export function relatedInfoPayload(row) {
++  const result = {};
++  Object.keys(aliases).forEach(key => { result[aliases[key]] = row[key] == null ? '' : row[key]; });
++  ['nationality', 'birthday', 'beneficiary', 'address', 'mobno1'].concat(ownershipKeys).forEach(key => {
++    result[key] = row[key] == null ? '' : row[key];
++  });
++  multiKeys.forEach(key => { result[aliases[key] || key] = toBenefitCodes(row[key]).join(','); });
++  return result;
++}
++
++export const getBenefitBoType = companyType => companyType ? (/^[1-6]/.test(String(companyType)) ? '1' : '2') : '';
++export const hasBenefitBaseInfo = base => !!(base &&
++  String(base.company_type || '').trim() && String(base.bo_type || '').trim());
++export const normalizeBenefitBaseInfo = row => row ? {
++  company_type: row.company_type ?? row.companyType,
++  bo_type: row.bo_type ?? row.boType,
++  full_info_flag: row.full_info_flag ?? row.fullInfoFlag ?? ''
++} : null;
++export const orderedBenefitCompanies = dict => ['A', 'B', 'I']
++  .reduce((list, prefix) => list.concat(dict.filter(item => String(item.k).startsWith(prefix))), [])
++  .concat(dict.filter(item => !['A', 'B', 'I'].includes(String(item.k).charAt(0))));
++
++export const benefitBaseFields = [
++  { key: 'company_type', label: '企业性质', dict: 'benefit_company_no_list' },
++  { key: 'bo_type', label: '受益所有人是否需识别', dict: 'benefit_flag_list' },
++  { key: 'full_info_flag', label: '客户信息披露特殊情况（如有）' }
++];
++
++const benefitOwnershipGroups = [
++  { types: ['NA1', 'NB1', 'ND1'], fields: ['acthdrat', 'shareratiostartdate', 'shareratioenddate'] },
++  { types: ['NA2-1', 'NB2-1', 'ND2-1'], fields: ['actownerprofitratio', 'profitratiostartdate', 'profitratioenddate'] },
++  { types: ['NA2-2', 'NB2-2', 'ND2-2'], fields: ['actownerprofitratiovote', 'profitratiovotestartdate', 'profitratiovoteenddate'] },
++  { types: ['NA3-1', 'NA3-2', 'NB3-1', 'NB3-2', 'ND3'], fields: [
++    'actctrltype', 'actotherforms', 'actconuppermarket', 'actconupperentname', 'actconuniscid', 'obtainactdate', 'terminationactdate', 'actctrlcpny'
++  ] },
++  { fields: [
++    'seniormgrpos', 'actdailymgmtpostother', 'benefit_start_date', 'benefit_end_date'
++  ] },
++  { types: ['NA5'], fields: ['seniormgrposcn', 'ownerrightmgmtpostother', 'seniormgrcn_start_date', 'seniormgrcn_end_date'] }
++];
++
++export function benefitOwnershipSections(types) {
++  const codes = toBenefitCodes(types);
++  return benefitOwnershipGroups.map(group => ({
++    fields: group.fields,
++    codes: codes.filter(code => group.types ? group.types.includes(code) :
++      !benefitOwnershipGroups.some(other => other.types?.includes(code)))
++  })).filter(group => group.codes.length > 0);
++}
++
++export function benefitTypeOptions(dictData, companyType) {
++  const group = String(companyType || '').charAt(0);
++  if (!group) return [];
++  return (dictData.bnf_type_new_list || []).filter(item => String(item.k).startsWith('N' + group))
++    .sort((a, b) => String(a.k).localeCompare(String(b.k), 'en', { numeric: true }));
++}
++
++export function changeBenefitOwnership(item, selection, companyType, preserveLinkedFields = false) {
++  const previous = toBenefitCodes(item.bnf_type);
++  const bnfType = normalizeBnfTypeSelection(selection);
++  const next = { ...item, bnf_type: bnfType, bnf_type_str: bnfType.join(',') };
++  if (!preserveLinkedFields) {
++    const retained = new Set(benefitOwnershipSections(previous.filter(code => bnfType.includes(code)))
++      .map(group => group.fields));
++    benefitOwnershipSections(previous.concat(bnfType)).forEach(group => {
++      if (!retained.has(group.fields)) group.fields.forEach(key => {
++        next[key] = multiKeys.includes(key) ? [] : '';
++        if (multiKeys.includes(key)) next[key + '_str'] = '';
++      });
++    });
++  }
++
++  const added = bnfType.filter(code => !previous.includes(code));
++  if (added.some(code => ['NA3-1', 'NB3-1'].includes(code))) next.actctrlcpny = '2';
++  else if (added.some(code => ['NA3-2', 'NB3-2'].includes(code))) next.actctrlcpny = '3';
++  if (bnfType.includes('NI') || String(companyType || '').startsWith('I')) next.seniormgrpos = ['10'];
++  return next;
++}
++
++export function hasOtherBenefitControl(values, dictData) {
++  const option = (dictData.benefit_actctrltype_list || []).find(item =>
++    /^(?:\d+\s*[-－、]\s*)?(其他|其它)形式$/.test(String(item.v || '').trim()));
++  return !!option && toBenefitCodes(values).includes(String(option.k));
++}
++export function benefitValue(item, field, dictData) {
++  const value = item[field.key];
++  if (field.key === 'full_info_flag') {
++    return { '01': '透明度较高、信息披露充分的客户（如上市公司、国有企业）', '02': '受益人信息不规范' }[value] || '-';
++  }
++  if (field.dict) {
++    const values = field.type === 'multi' ? toBenefitCodes(value) : [value];
++    return values.map(code => {
++      const option = (dictData[field.dict] || []).find(entry => String(entry.k) === String(code));
++      return option ? option.v : (code == null || code === '' ? '-' : String(code));
++    }).join('；') || '-';
++  }
++  return value == null || value === '' ? '-' : String(value);
++}
++
++export function benefitFields(item, isSpecial = false, base = item, dictData = {}) {
++  const required = !isSpecial;
++  const identityRequired = required && base.full_info_flag !== '01';
++  const codes = toBenefitCodes(item.bnf_type);
++  const has = types => types.some(code => codes.includes(code));
++  const fields = [
++    { key: 'related_name', label: '姓名', required: true },
++    { key: 'gender', label: '性别', type: 'select', dict: 'benefit_gender_list', required },
++    { key: 'nationality', label: '国籍', type: 'select', dict: 'nationality_list', required },
++    { key: 'birthday', label: '出生日期', type: 'date', required },
++    { key: 'id_type', label: '证件类型', type: 'select', dict: 'id_type_gr_list', required: identityRequired },
++    { key: 'id_no', label: '证件号码', required: identityRequired },
++    { key: 'id_begindate', label: '证件有效期开始日期', type: 'date', required: identityRequired },
++    { key: 'id_enddate', label: '证件有效期结束日期', type: 'date', required: identityRequired },
++    { key: 'mobno1', label: '联系方式（手机）' },
++    { key: 'mobno2', label: '联系方式（固定电话）' },
++    { key: 'address', label: '联系地址', required: identityRequired, wide: true },
++    { key: 'bnf_type', label: '受益所有权类型', type: 'multi', dict: 'bnf_type_new_list',
++      required, wide: true }
++  ];
++  const add = (key, label, type = 'text', dict, mandatory = required, wide = false) =>
++    fields.push({ key, label, type, dict, required: mandatory, wide });
++  [
++    [['NA1', 'NB1', 'ND1'], 'acthdrat', '持有股权、股份或者合伙权益的比例（%）', 'shareratio', '权益'],
++    [['NA2-1', 'NB2-1', 'ND2-1'], 'actownerprofitratio', '持有收益权的比例（%）', 'profitratio', '收益权'],
++    [['NA2-2', 'NB2-2', 'ND2-2'], 'actownerprofitratiovote', '持有表决权的比例（%）', 'profitratiovote', '表决权']
++  ].forEach(([types, ratio, label, dateKey, kind]) => {
++    if (!has(types)) return;
++    add(ratio, label, 'ratio');
++    add(dateKey + 'startdate', '形成日期（' + kind + '）', 'date');
++    add(dateKey + 'enddate', '终止日期（' + kind + '）', 'date', undefined, false);
++  });
++  if (has(['NA3-1', 'NA3-2', 'NB3-1', 'NB3-2', 'ND3'])) {
++    add('actctrltype', '实施实际控制的内容／方式', 'multi', 'benefit_actctrltype_list', required, true);
++    if (hasOtherBenefitControl(item.actctrltype, dictData)) {
++      add('actotherforms', '其他形式的具体内容', 'textarea', undefined, required, true);
++    }
++    add('obtainactdate', '形成日期（实施实际控制）', 'date');
++    add('terminationactdate', '终止日期（实施实际控制）', 'date', undefined, false);
++  }
++  if (has(['NA3-1', 'NB3-1', 'ND3'])) {
++    add('actconuppermarket', '是否存在上一层备案主体', 'select', 'benefit_yesno_list');
++    if (item.actconuppermarket === 'Y') {
++      add('actconupperentname', '上一层备案主体名称');
++      add('actconuniscid', '上一层备案主体统一社会信用代码');
++    }
++  }
++  if (has(['NA4', 'NB4'])) {
++    add('seniormgrpos', '负责日常经营管理的人员职位', 'multi', 'benefit_seniormgrpos_list', required, true);
++    if (toBenefitCodes(item.seniormgrpos).includes('15')) add('actdailymgmtpostother', '其他负责日常经营管理人员的具体职位', 'text', undefined, required, true);
++  }
++  if (has(['NI']) || String(base.company_type || '').charAt(0) === 'I') {
++    add('seniormgrpos', '负责日常经营管理的人员职位', 'multi', 'benefit_seniormgrpos_list', false, true);
++    fields[fields.length - 1].readOnly = true;
++  }
++  if (has(['NA5'])) {
++    add('seniormgrposcn', '在华最高层级的高级管理人员职位', 'multi', 'benefit_seniormgrposcn_list', required, true);
++    if (toBenefitCodes(item.seniormgrposcn).includes('1')) add('ownerrightmgmtpostother', '在华最高层级的高级管理其他职位', 'text', undefined, required, true);
++    add('seniormgrcn_start_date', '形成日期（在华最高层级的高级管理人员）', 'date');
++    add('seniormgrcn_end_date', '终止日期（在华最高层级的高级管理人员）', 'date', undefined, false);
++  }
++  if (benefitOwnershipSections(codes).some(group => group.fields.includes('benefit_start_date'))) {
++    add('benefit_start_date', '形成日期', 'date');
++    add('benefit_end_date', '终止日期', 'date', undefined, false);
++  }
++  return fields;
++}
++
++const empty = value => value == null || (Array.isArray(value) ? value.length === 0 : String(value).trim() === '');
++const validDate = value => {
++  const date = new Date(value + 'T00:00:00Z');
++  return /^\d{4}-\d{2}-\d{2}$/.test(value) && !isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
++};
++
++export function benefitRecordErrors(item, isSpecial, base = item, dictData = {}) {
++  if (isSpecial) return empty(item.related_name) ? [{ field: 'related_name', message: '姓名不能为空' }] : [];
++  const errors = [];
++  benefitFields(item, isSpecial, base, dictData).forEach(field => {
++    const value = item[field.key];
++    if (field.required && empty(value)) errors.push({ field: field.key, message: field.label + '不能为空' });
++    if (!empty(value) && field.type === 'date' && !validDate(String(value))) errors.push({ field: field.key, message: field.label + '必须为有效的完整日期' });
++    if (!empty(value) && field.type === 'ratio' && (!Number.isFinite(Number(value)) || Number(value) < 0 || Number(value) > 100)) {
++      errors.push({ field: field.key, message: field.label + '须为0至100之间的数字' });
++    }
++  });
++  if (base.full_info_flag === '02') {
++    const mobile = String(item.mobno1 || '').trim(), telephone = String(item.mobno2 || '').trim();
++    if (!mobile && !telephone) errors.push({ field: 'mobno1', message: '请至少填写一项联系方式（手机或固定电话）' });
++  }
++  if (isSpecial && !!item.id_type !== !!item.id_no) {
++    errors.push({ field: 'id_no', message: '证件类型与证件号码必须同时填写或同时留空' });
++  }
++  if (item.id_type === '1' && item.id_no && !/^[1-9]\d{5}(18|19|([23]\d))\d{2}((0[1-9])|(10|11|12))(([0-2][1-9])|10|20|30|31)\d{3}[0-9Xx]$/.test(item.id_no)) {
++    errors.push({ field: 'id_no', message: '请输入正确的证件号码' });
++  }
++  return errors;
++}
++
++export function benefitListErrors(rows, isSpecial, sharedBase, { forSubmit = false, dictData = {} } = {}) {
++  if (String(sharedBase?.bo_type) === '1' && (forSubmit || !rows.length)) return [];
++  if (!isSpecial) {
++    if (sharedBase === undefined) return ['受益人基础信息加载失败，请刷新页面重试'];
++    if (!hasBenefitBaseInfo(sharedBase)) return ['请先填写或补录受益人基础信息'];
++  }
++  if (!rows.length) return ['请添加受益所有人信息'];
++  const errors = [];
++  rows.forEach((row, index) => benefitRecordErrors(row, isSpecial, sharedBase || {}, dictData).forEach(error =>
++    errors.push('第' + (index + 1) + '位受益所有人' + (row.related_name || '') + '：' + error.message)));
++  return errors;
++}
++
++export function newBenefitDraft(row = {}, dictData = {}) {
++  const result = normalizeRelatedInfo({ related_type: '5', organ_flag: '0', data_status: '0', ...row });
++  multiKeys.forEach(key => { result[key] = toBenefitCodes(result[key]); });
++  if (String(result.company_type || '').charAt(0) === 'I') result.seniormgrpos = ['10'];
++  if (result.bnf_type.length === 0) {
++    const selectable = benefitTypeOptions(dictData, result.company_type).filter(item => item.disabled !== true);
++    if (selectable.length === 1) {
++      return changeBenefitOwnership(result, [String(selectable[0].k)], result.company_type, true);
++    }
++  }
++  return result;
++}
++
++export function normalizeBnfTypeSelection(newVal) {
++      var checkVal = (newVal || []).slice();
++      var result = checkVal.slice();
++      if (checkVal.length <= 1) {
++        return result;
++      }
++      var lastItem = checkVal[checkVal.length - 1];
++      if (checkVal.includes('NA1') && ['NA2-1', 'NA2-2', 'NA3-1', 'NA3-2', 'NA4'].includes(lastItem)) {
++        result.pop();
++      }
++      if (checkVal.includes('NA4') && ['NA2-1', 'NA2-2', 'NA3-1', 'NA3-2', 'NA1'].includes(lastItem)) {
++        result.pop();
++      }
++      if ((checkVal.includes('NA2-1') || checkVal.includes('NA2-2'))) {
++        if (checkVal.includes('NA3-1') && ['NA4', 'NA3-2', 'NA1'].includes(lastItem)) { result.pop(); }
++        if (checkVal.includes('NA3-2') && ['NA4', 'NA3-1', 'NA1'].includes(lastItem)) { result.pop(); }
++        if (['NA4', 'NA1'].includes(lastItem)) { result.pop(); }
++      }
++      if (checkVal.includes('NA3-1') && ['NA4', 'NA3-2', 'NA1'].includes(lastItem)) { result.pop(); }
++      if (checkVal.includes('NA3-2') && ['NA4', 'NA3-1', 'NA1'].includes(lastItem)) { result.pop(); }
++
++      if (checkVal.includes('NB1') && ['NB2-1', 'NB2-2', 'NB3-1', 'NB3-2', 'NB4'].includes(lastItem)) {
++        result.pop();
++      }
++      if (checkVal.includes('NB4') && ['NB2-1', 'NB2-2', 'NB3-1', 'NB3-2', 'NB1'].includes(lastItem)) {
++        result.pop();
++      }
++      if ((checkVal.includes('NB2-1') || checkVal.includes('NB2-2'))) {
++        if (checkVal.includes('NB3-1') && ['NB4', 'NB3-2', 'NB1'].includes(lastItem)) { result.pop(); }
++        if (checkVal.includes('NB3-2') && ['NB4', 'NB3-1', 'NB1'].includes(lastItem)) { result.pop(); }
++        if (['NB4', 'NB1'].includes(lastItem)) { result.pop(); }
++      }
++      if (checkVal.includes('NB3-1') && ['NB4', 'NB3-2', 'NB1'].includes(lastItem)) { result.pop(); }
++      if (checkVal.includes('NB3-2') && ['NB4', 'NB3-1', 'NB1'].includes(lastItem)) { result.pop(); }
++
++      if (checkVal.includes('ND1') && ['ND2-1', 'ND2-2', 'ND3', 'ND4'].includes(lastItem)) {
++        result.pop();
++      }
++      if ((checkVal.includes('ND2-1') || checkVal.includes('ND2-2'))) {
++        if (checkVal.includes('ND3') && ['ND4', 'ND1'].includes(lastItem)) { result.pop(); }
++        if (['ND4', 'ND1'].includes(lastItem)) { result.pop(); }
++      }
++      if (checkVal.includes('ND3') && ['ND4', 'ND1'].includes(lastItem)) { result.pop(); }
++
++      if (checkVal.includes('NE1') && ['NE2'].includes(lastItem)) {
++        result.pop();
++      }
++      if (checkVal.includes('NE2') && ['NE1'].includes(lastItem)) {
++        result.pop();
++      }
++      return result;
++    }
+diff --git a/src/pages/ibcm001/utils/dataManager.js b/src/pages/ibcm001/utils/dataManager.js
+index df2e9cb..5c341ac 100644
+--- a/src/pages/ibcm001/utils/dataManager.js
++++ b/src/pages/ibcm001/utils/dataManager.js
+@@ -1,4 +1,5 @@
+ import request001 from '../services';
++import { normalizeRelatedInfo, normalizeBenefitBaseInfo } from './beneficiary';
+ 
+ /**
+  * 数据管理器 - 负责所有接口数据的获取和转换
+@@ -88,29 +89,14 @@ class DataManager {
+    * @returns {Promise<Object>} 所有字典数据
+    */
+   async loadAllDictData() {
+-    // 检查是否已经缓存了字典数据
+-    if (Object.keys(this.cache.dictData).length > 0) {
+-      const dictData = {};
+-      Object.keys(this.cache.dictData).forEach(key => {
+-        if (key.startsWith('dict_')) {
+-          const cacheData = this.cache.dictData[key];
+-          // 从缓存键中提取字典类型
+-          const dictType = key.replace('dict_', '');
+-          dictData[`${dictType}_list`] = cacheData;
+-        } else if (key.startsWith('select_')) {
+-          const cacheData = this.cache.selectList[key];
+-          // 从缓存键中提取字典类型
+-          const dictType = key.replace('select_', '');
+-          dictData[`${dictType}_list`] = cacheData;
+-        }
+-      });
+-      return dictData;
+-    }
+-
++    // 检查是否已经缓存了字典数据：由下面的逐项加载处理，缺失字典继续请求。
++    // 字典缓存以 entryNo 为键，页面字段须按配置中的 bindData 组装。
++    // 键值字典使用独立的 selectList 缓存，不能仅从 dictData 恢复。
+     const dictConfigs = [
+       { entryNo: '1040', bindData: 'nationality' }, // 国籍
+       { entryNo: 'PROFESSION_CODE', bindData: 'profession_code' }, // 职业分类
+-      { entryNo: 'BENEFICIAL_TYPE', bindData: 'beneficiary' } // 受益所有人类型
++      { entryNo: 'BENEFICIAL_TYPE', bindData: 'beneficiary' },
++      { entryNo: 'BENEFICIAL_TYPENew', bindData: 'bnf_type_new' } // 受益所有人类型
+     ];
+ 
+     const keyConfigs = [
+@@ -124,7 +110,15 @@ class DataManager {
+       { keyName: 'grade_value', bindData: 'grade_value' }, // 风险等级
+       { keyName: 'client_type', bindData: 'client_type' }, // 客户类型
+       { keyName: 'special_matters', bindData: 'special_matters' }, // 特殊事项
+-      { keyName: 'client_status', bindData: 'client_status' } // 客户状态
++      { keyName: 'client_status', bindData: 'client_status' },
++      { keyName: 'benefit_yesno', bindData: 'benefit_yesno' },
++      { keyName: 'benefit_gender', bindData: 'benefit_gender' },
++      { keyName: 'benefit_actctrlcpny', bindData: 'benefit_actctrlcpny' },
++      { keyName: 'benefit_actctrltype', bindData: 'benefit_actctrltype' },
++      { keyName: 'benefit_seniormgrpos', bindData: 'benefit_seniormgrpos' },
++      { keyName: 'benefit_seniormgrposcn', bindData: 'benefit_seniormgrposcn' },
++      { keyName: 'benefit_flag', bindData: 'benefit_flag' },
++      { keyName: 'benefit_company_no', bindData: 'benefit_company_no' } // 客户状态
+     ];
+ 
+     try {
+@@ -271,30 +265,7 @@ class DataManager {
+       if (response.success && response.data) {
+         const data = JSON.parse(response.data);
+         // 添加字段名映射，将驼峰式转换为下划线式
+-        const mappedData = data.map(item => ({
+-          address: item.address,
+-          mobno1:item.mobno1,
+-          beneficiary: item.beneficiary,
+-          birthday: item.birthday,
+-          client_id: item.clientId,
+-          create_time: item.createTime,
+-          create_user: item.createUser,
+-          id_begindate: item.idBegindate,
+-          id_enddate: item.idEnddate,
+-          id_no: item.idNo,
+-          id_type: item.idType,
+-          is_government_dept: item.isGovernmentDept,
+-          nationality: item.nationality,
+-          object_id: item.objectId,
+-          organ_flag: item.organFlag,
+-          related_id: item.relatedId,
+-          related_name: item.relatedName,
+-          related_type: item.relatedType,
+-          shareholding_ratio: item.shareholdingRatio,
+-          update_time: item.updateTime,
+-          update_user: item.updateUser,
+-          data_status:item.dataStatus
+-        }));
++        const mappedData = data.map(normalizeRelatedInfo);
+         
+         this.cache.relatedInfo[cacheKey] = mappedData;
+         return mappedData;
+@@ -342,6 +313,14 @@ class DataManager {
+     }
+   }
+ 
++  async getBenefitBaseInfo(clientId) {
++    const response = await request001.selectBenefitBaseInfo({ clientId });
++    if (!response?.success) {
++      throw new Error(response?.msg || response?.message || '受益人基础信息加载失败');
++    }
++    return normalizeBenefitBaseInfo(response.data);
++  }
++
+   /**
+    * 获取附件信息 - 参考 selectFile 方法
+    * @param {string} clientId - 客户ID
+@@ -592,6 +571,13 @@ class DataManager {
+     }
+   }
+ 
++  updateCachedClientStatus(clientId, clientStatus) {
++    const cached = this.cache.basicInfo;
++    if (cached && cached.client_id === clientId) {
++      this.cache.basicInfo = { ...cached, client_status: clientStatus };
++    }
++  }
++
+   /**
+    * 清除缓存
+    */
+@@ -676,4 +662,4 @@ class DataManager {
+   }
+ }
+ 
+-export default new DataManager();
+\ No newline at end of file
++export default new DataManager();
+diff --git a/src/pages/ibcm004/CustomForm.js b/src/pages/ibcm004/CustomForm.js
+index 0bc9bf9..860b742 100644
+--- a/src/pages/ibcm004/CustomForm.js
++++ b/src/pages/ibcm004/CustomForm.js
+@@ -15,6 +15,8 @@ import FileManage from './components/FileManage';
+ import FeedBack from './components/FeedBack';
+ import ReviewRecord from './components/ReviewRecord';
+ import RelatedPerson from './components/RelatedPerson';
++import BeneficialOwner from './components/BeneficialOwner';
++import { normalizeRelatedInfo, benefitListErrors } from './utils/beneficiary';
+ import BusinessRelation from './components/BusinessRelation';
+ import PDFExporter from './components/PDFExporter';
+ 
+@@ -53,6 +55,7 @@ class CustomForm extends React.Component {
+       loading: false,
+       basicInfo: mockBasicInfo,
+       relatedInfo: mockRelatedInfo,
++      benefitBase: undefined,
+       attachments: mockAttachments,
+       feedback: mockFeedback,
+       clientId: null, // 将从formData的CLIENT_ID获取
+@@ -271,7 +274,7 @@ class CustomForm extends React.Component {
+       return;
+     }
+ 
+-    this.setState({ loading: true });
++    this.setState({ loading: true, benefitBase: undefined });
+ 
+     try {
+       const targetClientId = clientId || this.state.clientId; // 优先使用传入的clientId
+@@ -290,16 +293,18 @@ class CustomForm extends React.Component {
+       ]);
+ 
+       // 然后获取依赖basicInfo的数据
+-      const [relatedInfo, attachments, feedback, approvalHistory] = await Promise.all([
++      const [relatedInfo, attachments, feedback, approvalHistory, benefitBase] = await Promise.all([
+         dataManager.getAllRelatedInfo(targetClientId).catch(() => mockRelatedInfo),
+         dataManager.getAllAttachments(targetClientId, basicInfo?.organ_flag || '1').catch(() => mockAttachments),
+         dataManager.getFeedback(targetClientId, userId).catch(() => mockFeedback),
+-        dataManager.getApprovalHistory(targetClientId).catch(() => ({ latest: [], history: [] }))
++        dataManager.getApprovalHistory(targetClientId).catch(() => ({ latest: [], history: [] })),
++        basicInfo?.organ_flag === '1' ? dataManager.getBenefitBaseInfo(targetClientId).catch(() => undefined) : null
+       ]);
+ 
+       this.setState({
+         basicInfo,
+         relatedInfo,
++        benefitBase,
+         attachments,
+         feedback,
+         dictData,
+@@ -444,7 +449,7 @@ class CustomForm extends React.Component {
+         controllingShareholder: '3,31,32',
+         actualController: '4,41,42',
+         authorizedRep: '5,51',
+-        beneficialOwner: '6,61,62,63'
++        beneficialOwner: '6,61,62,63,64'
+       } : {
+         basicInfo: '1,2'
+       };
+@@ -463,12 +468,28 @@ class CustomForm extends React.Component {
+     this.setState({ attachmentUpdateTime: Date.now() });
+   }
+ 
++  handleBenefitBaseUpdate = (benefitBase, clientStatus) => {
++    if (clientStatus === '2') {
++      dataManager.updateCachedClientStatus(this.state.clientId, clientStatus);
++      this.setState(({ basicInfo }) => ({ benefitBase, basicInfo: { ...basicInfo, client_status: clientStatus } }));
++    } else {
++      this.setState({ benefitBase });
++    }
++  };
++
+   // 关联人信息更新
+-  handleRelatedPersonUpdate = (data) => {
++  handleRelatedPersonUpdate = async (data) => {
+     const { clientId, relatedInfo } = this.state;
+     if (clientId) {
++      if (data?.reloadAllRelatedInfo) {
++        dataManager.clearRelatedInfoCache(clientId);
++        const latest = await dataManager.getAllRelatedInfo(clientId);
++        if (this.state.clientId === clientId) this.setState({ relatedInfo: latest });
++        return latest;
++      }
+       // 如果data中包含allRelatedInfo（从reloadAllRelatedInfo方法传递）
+       if (data && data.allRelatedInfo) {
++        dataManager.clearRelatedInfoCache(clientId);
+         try {
+           const newRelatedInfo = { ...data.allRelatedInfo };
+           this.setState({ relatedInfo: newRelatedInfo });
+@@ -479,6 +500,7 @@ class CustomForm extends React.Component {
+         }
+       }
+       else if (data && data.data) {
++        dataManager.clearRelatedInfoCache(clientId, data.relatedType);
+         try {
+           const relatedType = data.relatedType;
+           const newData = Array.isArray(data.data) ? data.data : JSON.parse(data.data || '[]');
+@@ -539,8 +561,10 @@ class CustomForm extends React.Component {
+       // 失败时不更新状态
+     }
+   }
+-  // 填写节点（fxqkhqr）导出前的必填校验，规则与 v10 编辑页 submit() 保持一致（老版本受益人规则）
++  // 同一填写节点也可以从已办记录打开；只有正在填写时才拦截资料缺项。
+   validateBeforeExport = () => {
++    const { curNode } = this.state;
++    if (curNode?.nodeCode !== 'fxqkhqr' || !['0', '1'].includes(curNode.personType)) return true;
+     const { basicInfo = {}, relatedInfo = {} } = this.state;
+     const isEmpty = (val) => val === null || val === undefined || String(val).trim() === '';
+     const splitVal = (val) => (Array.isArray(val) ? val : (isEmpty(val) ? [] : String(val).split(',')));
+@@ -564,7 +588,8 @@ class CustomForm extends React.Component {
+       completed_cdd: '已开展的反洗钱尽职调查工作', low_risk_explanation: '客户洗钱风险较低的评估说明',
+       take_measures: '后续措施'
+     };
+-    const msgs = [];
++    const msgs = isOrgan ? benefitListErrors(beneficialOwner, basicInfo.is_special === '1',
++      this.state.benefitBase, { dictData: this.state.dictData }) : [];
+     const checkFields = (fields) => fields.forEach(field => {
+       if (isEmpty(basicInfo[field])) msgs.push(`请填写“${fieldLabels[field] || field}”`);
+     });
+@@ -575,7 +600,6 @@ class CustomForm extends React.Component {
+         const noName = (list) => list.length === 0 || list.some(item => !item || isEmpty(item.related_name));
+         if (noName(legalRep)) msgs.push('请填写法定代表人姓名');
+         if (noName(authorizedRep)) msgs.push('请填写授权代表人姓名');
+-        if (noName(beneficialOwner)) msgs.push('请填写受益所有人姓名');
+       }
+       if (isEmpty(basicInfo.communication_records)) msgs.push('请上传“与客户沟通记录”文件');
+       if (isEmpty(basicInfo.agree_records)) msgs.push('请上传“二级部门负责人同意的记录”文件');
+@@ -592,7 +616,6 @@ class CustomForm extends React.Component {
+       // 机构户：基本信息全部必填，法定代表人、授权代表人、受益所有人至少一条
+       if (legalRep.length === 0) msgs.push('请添加法定代表人信息');
+       if (authorizedRep.length === 0) msgs.push('请添加授权代表人信息');
+-      if (beneficialOwner.length === 0) msgs.push('请添加受益所有人信息');
+ 
+       const fields = ['client_name', 'office_address', 'register_country', 'register_money_type', 'register_fund',
+         'industry_type', 'tel', 'setup_date', 'id_type', 'id_no', 'id_begindate', 'id_enddate', 'busi_scope', 'associated_date'];
+@@ -613,13 +636,6 @@ class CustomForm extends React.Component {
+             msgs.push(`${typeName}${name}的是否政府部门不能为空`);
+           }
+           if (item.organ_flag === '0' && isEmpty(item.birthday)) msgs.push(`${typeName}${name}的出生日期不能为空`);
+-          if (item.related_type === '5') {
+-            if (isEmpty(item.beneficiary)) msgs.push(`${typeName}${name}的受益所有人类型不能为空`);
+-            if (isEmpty(item.address)) msgs.push(`${typeName}${name}的地址不能为空`);
+-            if (['A1', 'A2', 'B1', 'D1'].includes(item.beneficiary) && isEmpty(item.shareholding_ratio)) {
+-              msgs.push(`${typeName}${name}的股权/表决权比例不能为空`);
+-            }
+-          }
+           if ((item.related_type === '1' || item.related_type === '4') && isEmpty(item.mobno1)) {
+             msgs.push(`${typeName}${name}的联系方式不能为空`);
+           }
+@@ -629,7 +645,6 @@ class CustomForm extends React.Component {
+       validateRelatedPerson(controllingShareholder, '控股股东');
+       validateRelatedPerson(actualController, '实际控制人');
+       validateRelatedPerson(authorizedRep, '授权代表人');
+-      validateRelatedPerson(beneficialOwner, '受益所有人');
+     } else {
+       // 自然人
+       checkFields(['client_name', 'birthday', 'id_address', 'address', 'nationality', 'gender', 'income',
+@@ -721,45 +736,24 @@ class CustomForm extends React.Component {
+         // 2. 直接调用 selectRelatedInfo 获取最新关联人信息（5种类型）
+         const relaTypes = ['1', '2', '3', '4', '5'];
+         const typeKeys = ['legalRep', 'controllingShareholder', 'actualController', 'authorizedRep', 'beneficialOwner'];
+-        const relatedRespList = await Promise.all(
+-          relaTypes.map(t => request001.selectRelatedInfo({ clientId, relatedType: t, dataType: '1' }))
+-        );
++        const [benefitBase, ...relatedRespList] = await Promise.all([
++          (newBasicInfo || this.state.basicInfo)?.organ_flag === '1' ?
++            dataManager.getBenefitBaseInfo(clientId).catch(() => undefined) : null,
++          ...relaTypes.map(t => request001.selectRelatedInfo({ clientId, relatedType: t, dataType: '1' }))
++        ]);
+         const newRelatedInfo = {};
+         relaTypes.forEach((t, i) => {
+           const resp = relatedRespList[i];
+           if (resp.success && resp.data) {
+             const rawList = JSON.parse(resp.data);
+-            newRelatedInfo[typeKeys[i]] = rawList.map(item => ({
+-              address: item.address,
+-              mobno1: item.mobno1,
+-              beneficiary: item.beneficiary,
+-              birthday: item.birthday,
+-              client_id: item.clientId,
+-              create_time: item.createTime,
+-              create_user: item.createUser,
+-              id_begindate: item.idBegindate,
+-              id_enddate: item.idEnddate,
+-              id_no: item.idNo,
+-              id_type: item.idType,
+-              is_government_dept: item.isGovernmentDept,
+-              nationality: item.nationality,
+-              object_id: item.objectId,
+-              organ_flag: item.organFlag,
+-              related_id: item.relatedId,
+-              related_name: item.relatedName,
+-              related_type: item.relatedType,
+-              shareholding_ratio: item.shareholdingRatio,
+-              update_time: item.updateTime,
+-              update_user: item.updateUser,
+-              data_status: item.dataStatus
+-            }));
++            newRelatedInfo[typeKeys[i]] = rawList.map(normalizeRelatedInfo);
+           } else {
+             newRelatedInfo[typeKeys[i]] = [];
+           }
+         });
+ 
+         // 3. 更新state并等待React渲染PDFExporter
+-        const updates = {};
++        const updates = { benefitBase };
+         if (newBasicInfo) updates.basicInfo = newBasicInfo;
+         if (Object.keys(newRelatedInfo).length > 0) updates.relatedInfo = newRelatedInfo;
+         if (Object.keys(updates).length > 0) {
+@@ -772,7 +766,7 @@ class CustomForm extends React.Component {
+       }
+     }
+ 
+-    if (this.state.curNode?.nodeCode === 'fxqkhqr' && !this.validateBeforeExport()) return;
++    if (!this.validateBeforeExport()) return;
+ 
+     if (!this.pdfRef.current) {
+       message.error('PDF内容未就绪');
+@@ -930,6 +924,7 @@ class CustomForm extends React.Component {
+     window[`getRelatedInfo_${flowCode}`] = () => {
+       return this.state.relatedInfo;
+     };
++    window[`validateBeneficialOwners_${flowCode}`] = this.getBeneficialOwnerErrors;
+     window[`validateForm_${flowCode}`] = this.validateIBCM001Form;
+     window[`setBasicInfoRequired_${flowCode}`] = this.setBasicInfoRequired;
+     window[`scrollToElement_${flowCode}`] = this.scrollToElement;
+@@ -1000,6 +995,7 @@ class CustomForm extends React.Component {
+     // 清理带命名空间的全局函数
+     delete window[`getRelatedInfo_${flowCode}`];
+     delete window[`validateForm_${flowCode}`];
++    delete window[`validateBeneficialOwners_${flowCode}`];
+     delete window[`setBasicInfoRequired_${flowCode}`];
+     delete window[`scrollToElement_${flowCode}`];
+     delete window[`switchToApprovalTab_${flowCode}`];
+@@ -1132,6 +1128,12 @@ class CustomForm extends React.Component {
+     return result;
+   }
+ 
++  getBeneficialOwnerErrors = (isSpecial) => {
++    const { relatedInfo, benefitBase, dictData } = this.state;
++    return benefitListErrors(relatedInfo.beneficialOwner || [], isSpecial === '1',
++      benefitBase, { forSubmit: true, dictData });
++  };
++
+   /**
+    * IBCM001流程提交前校验
+    * @returns {Object} { valid: boolean, errors: Array, scrollTo: string, fieldErrors: Object }
+@@ -1191,6 +1193,15 @@ class CustomForm extends React.Component {
+       return errors;
+     };
+ 
++    // 校验受益所有人内部字段
++    const validateBeneficialOwners = () => {
++      const errors = this.getBeneficialOwnerErrors(isSpecial);
++      if (errors.length) {
++        result.formErrors.relatedPerson.push({ type: 'beneficialOwner', label: '受益所有人' });
++        result.errors.push(...errors);
++      }
++    };
++
+     // === 反洗钱特殊情况为"是" ===
+     if (isSpecial === '1') {
+       // 1. BasicInfo字段非必填，不校验
+@@ -1255,16 +1266,7 @@ class CustomForm extends React.Component {
+         }
+ 
+         // 受益所有人
+-        if (!relatedInfo.beneficialOwner || relatedInfo.beneficialOwner.length === 0) {
+-          result.formErrors.relatedPerson.push({ type: 'beneficialOwner', label: '受益所有人' });
+-          result.errors.push('请添加"受益所有人"信息');
+-        } else {
+-          // 校验受益所有人内部字段
+-          relatedInfo.beneficialOwner.forEach(record => {
+-            const fieldErrors = validateRelatedPersonRecord(record, '受益所有人');
+-            fieldErrors.forEach(error => result.errors.push(error));
+-          });
+-        }
++        validateBeneficialOwners();
+ 
+         // 控股股东（可选，但如果存在则校验内部字段）
+         if (relatedInfo.controllingShareholder && relatedInfo.controllingShareholder.length > 0) {
+@@ -1323,17 +1325,8 @@ class CustomForm extends React.Component {
+           });
+         }
+ 
+-        // 受益所有人必填
+-        if (!relatedInfo.beneficialOwner || relatedInfo.beneficialOwner.length === 0) {
+-          result.formErrors.relatedPerson.push({ type: 'beneficialOwner', label: '受益所有人' });
+-          result.errors.push('请添加"受益所有人"信息');
+-        } else {
+-          // 校验受益所有人内部字段
+-          relatedInfo.beneficialOwner.forEach(record => {
+-            const fieldErrors = validateRelatedPersonRecord(record, '受益所有人');
+-            fieldErrors.forEach(error => result.errors.push(error));
+-          });
+-        }
++        // 需要识别时受益所有人必填
++        validateBeneficialOwners();
+ 
+         // 控股股东（可选，但如果存在则校验内部字段）
+         if (relatedInfo.controllingShareholder && relatedInfo.controllingShareholder.length > 0) {
+@@ -1813,11 +1806,13 @@ class CustomForm extends React.Component {
+                       {/* 受益所有人 - 仅机构户显示 */}
+                       {organFlag === '1' && (
+                         <div id="beneficialOwner" style={{ scrollMarginTop: `${navTop + 10}px`, marginTop: '20px' }}>
+-                          <RelatedPerson
++                          <BeneficialOwner
+                             title="受益所有人"
+                             id="beneficialOwner"
+                             relatedType="5"
+                             relatedInfo={relatedInfo.beneficialOwner || []}
++                            benefitBase={this.state.benefitBase}
++                            onBaseUpdate={this.handleBenefitBaseUpdate}
+                             attachments={attachments.beneficialOwner || []}
+                             dictData={dictData}
+                             clientId={clientId}
+@@ -2102,11 +2097,13 @@ class CustomForm extends React.Component {
+                     {/* 受益所有人 - 仅机构户显示 */}
+                     {organFlag === '1' && (
+                       <div id="beneficialOwner" style={{ scrollMarginTop: `${navTop + 10}px`, marginTop: '20px' }}>
+-                        <RelatedPerson
++                        <BeneficialOwner
+                           title="受益所有人"
+                           id="beneficialOwner"
+                           relatedType="5"
+                           relatedInfo={relatedInfo.beneficialOwner || []}
++                          benefitBase={this.state.benefitBase}
++                          onBaseUpdate={this.handleBenefitBaseUpdate}
+                           attachments={attachments.beneficialOwner || []}
+                           dictData={dictData}
+                           clientId={clientId}
+@@ -2173,6 +2170,7 @@ class CustomForm extends React.Component {
+               relatedInfo3={relatedInfo.actualController || []}
+               relatedInfo4={relatedInfo.authorizedRep || []}
+               relatedInfo5={relatedInfo.beneficialOwner || []}
++              benefitBase={this.state.benefitBase}
+               organFlag={basicInfo?.organ_flag || '1'}
+               dictData={dictData}
+               visible={true}
+diff --git a/src/pages/ibcm004/components/BasicInfo/index.js b/src/pages/ibcm004/components/BasicInfo/index.js
+index 7c46890..edb02c9 100644
+--- a/src/pages/ibcm004/components/BasicInfo/index.js
++++ b/src/pages/ibcm004/components/BasicInfo/index.js
+@@ -221,6 +221,7 @@ function BasicInfo({ basicInfo, attachments = [], dictData, clientId, editable =
+                     label: item.areaName
+                 }));
+                 setCityOptions(options);
++                return options;
+             } else {
+                 setCityOptions([]);
+             }
+@@ -230,6 +231,7 @@ function BasicInfo({ basicInfo, attachments = [], dictData, clientId, editable =
+         } finally {
+             setAddressLoading(false);
+         }
++        return [];
+     };
+ 
+     // 获取区县数据（机构户）
+@@ -247,6 +249,7 @@ function BasicInfo({ basicInfo, attachments = [], dictData, clientId, editable =
+                     label: item.areaName
+                 }));
+                 setDistrictOptions(options);
++                return options;
+             } else {
+                 setDistrictOptions([]);
+             }
+@@ -256,6 +259,7 @@ function BasicInfo({ basicInfo, attachments = [], dictData, clientId, editable =
+         } finally {
+             setAddressLoading(false);
+         }
++        return [];
+     };
+ 
+     // 获取城市数据（个人户证件地址）
+@@ -366,8 +370,9 @@ function BasicInfo({ basicInfo, attachments = [], dictData, clientId, editable =
+         setDistrictName('');
+         setCityOptions([]);
+         setDistrictOptions([]);
++        form.setFieldsValue({ city: undefined, district: undefined });
+         if (value) {
+-            fetchCities(value);
++            fetchCities(option.key);
+         }
+     };
+ 
+@@ -378,8 +383,10 @@ function BasicInfo({ basicInfo, attachments = [], dictData, clientId, editable =
+         setDistrict('');
+         setDistrictName('');
+         setDistrictOptions([]);
+-        if (value && province) {
+-            fetchDistricts(province, value);
++        form.setFieldsValue({ district: undefined });
++        const selectedProvince = provinceOptions.find(item => item.label === province || item.value === province);
++        if (value && selectedProvince) {
++            fetchDistricts(selectedProvince.value, option.key);
+         }
+     };
+ 
+@@ -456,6 +463,48 @@ function BasicInfo({ basicInfo, attachments = [], dictData, clientId, editable =
+     };
+ 
+     // 初始化省份数据
++    useEffect(() => {
++        if (isOrganization) fetchProvinces();
++    }, [clientId, isOrganization]);
++
++    useEffect(() => {
++        if (!isOrganization || !provinceOptions.length) return;
++
++        const initializeOfficeAddress = async () => {
++            const savedProvince = basicInfo.province || '';
++            const savedCity = basicInfo.city || '';
++            const savedDistrict = basicInfo.district || '';
++            const selectedProvince = provinceOptions.find(item => item.label === savedProvince || item.value === savedProvince);
++            const provinceValue = selectedProvince ? selectedProvince.label : savedProvince;
++            setProvince(provinceValue);
++            setProvinceName(provinceValue);
++            setCity(savedCity);
++            setCityName(savedCity);
++            setDistrict(savedDistrict);
++            setDistrictName(savedDistrict);
++            setCityOptions([]);
++            setDistrictOptions([]);
++            form.setFieldsValue({ province: provinceValue, city: savedCity, district: savedDistrict });
++            if (!selectedProvince) return;
++
++            const cities = await fetchCities(selectedProvince.value);
++            const selectedCity = cities.find(item => item.label === savedCity || item.value === savedCity);
++            if (!selectedCity) return;
++            setCity(selectedCity.label);
++            setCityName(selectedCity.label);
++            form.setFieldsValue({ city: selectedCity.label });
++
++            const districts = await fetchDistricts(selectedProvince.value, selectedCity.value);
++            const selectedDistrict = districts.find(item => item.label === savedDistrict || item.value === savedDistrict);
++            if (selectedDistrict) {
++                setDistrict(selectedDistrict.label);
++                setDistrictName(selectedDistrict.label);
++                form.setFieldsValue({ district: selectedDistrict.label });
++            }
++        };
++
++        initializeOfficeAddress();
++    }, [clientId, isOrganization, basicInfo.province, basicInfo.city, basicInfo.district, provinceOptions]);
+ 
+     // 根据区域代码获取中文名称的辅助函数
+     const getAddressNameByCode = (code, options) => {
+@@ -663,7 +712,7 @@ function BasicInfo({ basicInfo, attachments = [], dictData, clientId, editable =
+                                                 disabled={!editable}
+                                             >
+                                                 {provinceOptions.map(item => (
+-                                                    <Option key={item.value} value={item.value}>{item.label}</Option>
++                                                    <Option key={item.value} value={item.label}>{item.label}</Option>
+                                                 ))}
+                                             </Select>
+                                         )}
+@@ -683,7 +732,7 @@ function BasicInfo({ basicInfo, attachments = [], dictData, clientId, editable =
+                                                 disabled={!province || !editable}
+                                             >
+                                                 {cityOptions.map(item => (
+-                                                    <Option key={item.value} value={item.value}>{item.label}</Option>
++                                                    <Option key={item.value} value={item.label}>{item.label}</Option>
+                                                 ))}
+                                             </Select>
+                                         )}
+@@ -703,7 +752,7 @@ function BasicInfo({ basicInfo, attachments = [], dictData, clientId, editable =
+                                                 onChange={handleDistrictChange}
+                                             >
+                                                 {districtOptions.map(item => (
+-                                                    <Option key={item.value} value={item.value}>{item.label}</Option>
++                                                    <Option key={item.value} value={item.label}>{item.label}</Option>
+                                                 ))}
+                                             </Select>
+                                         )}
+diff --git a/src/pages/ibcm004/components/BeneficialOwner/index.js b/src/pages/ibcm004/components/BeneficialOwner/index.js
+new file mode 100644
+index 0000000..5abda65
+--- /dev/null
++++ b/src/pages/ibcm004/components/BeneficialOwner/index.js
+@@ -0,0 +1,455 @@
++import React, { useEffect, useState } from 'react';
++import { AutoComplete, Card, Row, Col, Tag, Table, Button, Modal, Form, Input, Select, DatePicker, Radio, InputNumber, message, Spin } from 'antd';
++import moment from 'moment';
++import store from '@/store';
++import services from '../../services';
++import RelatedPerson from '../RelatedPerson';
++import {
++  normalizeRelatedInfo, relatedInfoPayload, normalizeBenefitBaseInfo, getBenefitBoType,
++  hasBenefitBaseInfo, benefitOwnershipSections, benefitTypeOptions, changeBenefitOwnership,
++  orderedBenefitCompanies, benefitBaseFields, benefitFields, benefitValue,
++  benefitRecordErrors, newBenefitDraft, normalizeBnfTypeSelection
++} from '../../utils/beneficiary';
++import styles from './index.module.less';
++
++const { Option } = Select;
++const formGroups = [
++  ['related_name', 'id_type', 'id_no'],
++  ['id_validity', 'gender', 'nationality'],
++  ['birthday', 'mobno1', 'mobno2'],
++  ['address']
++];
++const cardPersonalOrder = formGroups.flat().flatMap(key =>
++  key === 'id_validity' ? ['id_begindate', 'id_enddate'] : [key]);
++const prefillFields = ['related_name', 'id_type', 'id_no', 'id_begindate', 'id_enddate',
++  'nationality', 'birthday', 'gender', 'mobno1', 'mobno2', 'address'];
++const formSpans = { bnf_type: 24, actctrltype: 24, actotherforms: 24, seniormgrpos: 16, seniormgrposcn: 16 };
++const loadRows = response => {
++  if (!response || !response.success) throw new Error((response && (response.msg || response.message)) || '受益人查询失败');
++  const rows = typeof response.data === 'string' ? JSON.parse(response.data || '[]') : (response.data || []);
++  return rows.map(normalizeRelatedInfo);
++};
++
++function BeneficialOwner(props) {
++  const { clientId, relatedInfo = [], benefitBase: base, dictData = {},
++    editable = false, isSpecial = '0', onUpdate, onBaseUpdate } = props;
++  const special = isSpecial === '1';
++  const [rows, setRows] = useState(relatedInfo);
++  const [baseVisible, setBaseVisible] = useState(false);
++  const [baseDraft, setBaseDraft] = useState({});
++  const [baseSaving, setBaseSaving] = useState(false);
++  const [visible, setVisible] = useState(false);
++  const [mode, setMode] = useState('add');
++  const [draft, setDraft] = useState(() => newBenefitDraft());
++  const [errors, setErrors] = useState({});
++  const [busy, setBusy] = useState(false);
++  const [listLoading, setListLoading] = useState(false);
++  const [existingPeople, setExistingPeople] = useState([]);
++  const [nameLoading, setNameLoading] = useState(false);
++  const needsSupplement = base === null && rows.length > 0;
++
++  useEffect(() => {
++    setRows(relatedInfo);
++    setExistingPeople([]);
++    setVisible(false);
++    setBaseVisible(false);
++    if (clientId) refresh().catch(error => message.error(error.message || '受益人加载失败'));
++  }, [clientId]);
++
++  useEffect(() => {
++    setRows(relatedInfo);
++  }, [relatedInfo]);
++
++  const refresh = async (reloadAll = false) => {
++    setListLoading(true);
++    try {
++      if (reloadAll && onUpdate) {
++        const latest = await onUpdate({ reloadAllRelatedInfo: true });
++        setRows(latest.beneficialOwner);
++        return latest.beneficialOwner;
++      }
++      const latest = loadRows(await services.selectBenefitInfo({ clientId }));
++      setRows(latest);
++      if (onUpdate) onUpdate({ relatedType: '5', data: latest });
++      return latest;
++    } finally {
++      setListLoading(false);
++    }
++  };
++
++  const changeBase = () => {
++    if (base === undefined) { message.warning('受益人基础信息加载失败，请刷新页面重试'); return; }
++    if (rows.length && !needsSupplement) { message.warning('请先删除当前所有受益人，才能进行编辑'); return; }
++    setBaseDraft({ company_type: '', bo_type: '', full_info_flag: '', ...base });
++    setErrors({});
++    setBaseVisible(true);
++  };
++
++  const saveBase = async () => {
++    if (baseSaving) return;
++    if (!baseDraft.company_type) { setErrors({ company_type: '请选择企业性质' }); return; }
++    const values = { ...baseDraft, bo_type: getBenefitBoType(baseDraft.company_type) };
++    setBaseSaving(true);
++    try {
++      const user = store.getModelState('user');
++      const result = await services.saveBenefitBaseInfo({
++        clientId, companyType: values.company_type, boType: values.bo_type, fullInfoFlag: values.full_info_flag,
++        updateUser: user?.username || user?.userId
++      });
++      if (!result || !result.success) throw new Error((result && (result.msg || result.message)) || '基础信息保存失败');
++      const { baseInfo, clientStatus } = result.data;
++      onBaseUpdate(normalizeBenefitBaseInfo(baseInfo), clientStatus);
++      setBaseVisible(false);
++      message.success(clientStatus === '2' ? '受益人基础信息已保存，客户已设为强限制' : '受益人基础信息已保存');
++      if (needsSupplement) await refresh();
++    } catch (error) { message.error(error.message || '基础信息保存失败'); }
++    finally { setBaseSaving(false); }
++  };
++
++  const deleteBase = () => {
++    if (rows.length) { message.warning('请先删除当前所有受益人，才能进行删除'); return; }
++    Modal.confirm({ title: '确认删除当前受益人基础信息？', onOk: async () => {
++      try {
++        const result = await services.deleteBenefitBaseInfo({ clientId });
++        if (!result?.success) throw new Error(result?.msg || result?.message || '基础信息删除失败');
++        onBaseUpdate(null);
++        message.success('基础信息已删除');
++      } catch (error) {
++        message.error(error.message || '基础信息删除失败');
++      }
++    } });
++  };
++
++  const requireBase = (sharedBase, currentRows = rows) => {
++    if (sharedBase === undefined) { message.warning('受益人基础信息加载失败，请刷新页面重试'); return false; }
++    if (!sharedBase && currentRows.length) { message.warning('请先补录受益人基础信息'); return false; }
++    if (!hasBenefitBaseInfo(sharedBase)) { message.warning('请先添加受益人基础信息'); return false; }
++    return true;
++  };
++
++  const open = async record => {
++    if (!requireBase(base)) return;
++    setBusy(true);
++    try {
++      const latest = await refresh();
++      const current = record ? latest.find(item => String(item.related_id) === String(record.related_id)) : null;
++      if (record && !current) { message.warning('该受益人已不存在，请重新选择'); return; }
++      setDraft(newBenefitDraft({ ...(current || {}), ...base }, dictData));
++      setMode(record ? 'edit' : 'add');
++      setErrors({});
++      setVisible(true);
++    } catch (error) { message.error(error.message || '受益人加载失败'); }
++    finally { setBusy(false); }
++  };
++
++  const loadExistingPeople = async () => {
++    if (nameLoading) return;
++    setNameLoading(true);
++    try {
++      const people = loadRows(await services.selectOrganEntity({ clientId, organFlag: '0' }));
++      const byName = new Map();
++      people.forEach(person => {
++        if (!person.related_name || !['1', '2', '3', '4'].includes(String(person.related_type))) return;
++        const existing = byName.get(person.related_name);
++        if (!existing) {
++          byName.set(person.related_name, person);
++        } else if (!existing.mobno1 && person.mobno1) {
++          byName.set(person.related_name, { ...existing, mobno1: person.mobno1 });
++        }
++      });
++      setExistingPeople(Array.from(byName.values()));
++    } catch (error) {
++      message.warning('已有自然人查询失败，可以手动输入姓名');
++    } finally {
++      setNameLoading(false);
++    }
++  };
++
++  const selectExistingPerson = name => {
++    const person = existingPeople.find(row => row.related_name === name);
++    if (!person) return;
++    const values = Object.fromEntries(prefillFields.map(key => [key, person[key] ?? '']));
++    setDraft(current => ({ ...current, ...values }));
++    setErrors(current => {
++      const remaining = { ...current };
++      prefillFields.forEach(key => delete remaining[key]);
++      return remaining;
++    });
++  };
++
++  const changeField = (field, value) => {
++    setDraft(current => {
++      const next = field.key === 'bnf_type' ?
++        changeBenefitOwnership(current, value, base?.company_type) : { ...current, [field.key]: value };
++      const active = new Set(benefitFields(next, special, base, dictData).map(item => item.key));
++      benefitFields(current, special, base, dictData).forEach(item => {
++        if (!active.has(item.key)) {
++          next[item.key] = item.type === 'multi' ? [] : '';
++          if (item.type === 'multi') next[item.key + '_str'] = '';
++        }
++      });
++      return next;
++    });
++    setErrors(current => field.key === 'bnf_type' ? {} : { ...current, [field.key]: undefined });
++  };
++
++  const submit = async nextEntry => {
++    if (busy) return;
++    if (!requireBase(base)) return;
++    const values = { ...draft, ...base };
++    const found = benefitRecordErrors(values, special, base, dictData);
++    if (found.length) {
++      setErrors(found.reduce((result, item) => ({ ...result, [item.field]: item.message }), {}));
++      message.warning('请检查受益人信息');
++      return;
++    }
++    const user = store.getModelState('user');
++    const userName = user.username || user.userId || '';
++    const payload = relatedInfoPayload({ ...values, client_id: clientId,
++      related_type: '5', organ_flag: '0', data_status: '0',
++      create_user: values.create_user || userName, update_user: userName });
++    setBusy(true);
++    try {
++      const result = mode === 'add'
++        ? await services.saveBenefitInfo(payload)
++        : await services.updateBenefitInfo(payload);
++      if (!result || !result.success) throw new Error((result && (result.msg || result.message)) || '保存失败');
++      if (!(Number(result.data) > 0)) throw new Error('未保存任何受益人记录');
++      message.success(mode === 'add' ? '添加成功' : '修改成功');
++      setVisible(false);
++      const latest = await refresh(mode === 'edit');
++      if (nextEntry) {
++        if (!requireBase(base, latest)) return;
++        setDraft(newBenefitDraft(base, dictData));
++        setMode('add');
++        setErrors({});
++        setVisible(true);
++      }
++    } catch (error) { message.error(error.message || '保存失败'); }
++    finally { setBusy(false); }
++  };
++
++  const remove = record => Modal.confirm({
++    title: '确认删除该受益所有人？',
++    content: record.related_name,
++    onOk: async () => {
++      try {
++        const result = await services.deleteBenefitInfo({
++          clientId, relatedId: record.related_id, relatedType: '5', organFlag: '0',
++          dataStatus: record.data_status || '0'
++        });
++        if (!result || !result.success || Number(result.data) <= 0) throw new Error((result && result.message) || '删除失败');
++        message.success('删除成功');
++        await refresh();
++      } catch (error) { message.error(error.message || '删除失败'); }
++    }
++  });
++
++  const renderControl = field => {
++    const value = draft[field.key];
++    if (field.key === 'related_name' && mode === 'add') {
++      return <AutoComplete size="small" value={value || ''} allowClear
++        dataSource={existingPeople.map(person => person.related_name)}
++        filterOption={(input, option) => option.props.children.toLowerCase().includes(input.toLowerCase())}
++        loading={nameLoading} placeholder="请选择或手动输入姓名" style={{ width: '100%' }}
++        onFocus={loadExistingPeople} onChange={name => changeField(field, name)} onSelect={selectExistingPerson} />;
++    }
++    if (field.type === 'date') return <div>
++      {field.key !== 'id_begindate' && field.key !== 'id_enddate' &&
++        <div className={styles.dateHint}>如需手动填写，请按照“1990-01-01”的格式填写</div>}
++      <DatePicker size="small" value={value ? moment(value, 'YYYY-MM-DD') : null} format="YYYY-MM-DD"
++        placeholder={field.key === 'id_begindate' ? '开始日期' : (field.key === 'id_enddate' ? '结束日期' : '请选择日期')}
++        onChange={(_, text) => changeField(field, text)} style={{ width: '100%' }} />
++      {field.key === 'id_enddate' && <Button type="link" size="small"
++        onClick={() => changeField(field, '2100-12-31')}>长期</Button>}
++    </div>;
++    if (field.type === 'ratio') return <InputNumber size="small" min={25} max={100} step={1} precision={2}
++      value={value === '' ? undefined : value} onChange={number => changeField(field, number)} style={{ width: '100%' }} />;
++    if (field.type === 'select' || field.type === 'multi') {
++      let list = dictData[field.dict] || [];
++      if (field.key === 'bnf_type') {
++        list = benefitTypeOptions(dictData, base?.company_type);
++      }
++      if (field.key === 'seniormgrpos' && (draft.bnf_type.includes('NA4') || draft.bnf_type.includes('NB4'))) {
++        const allowed = draft.bnf_type.includes('NA4') ? ['10', '11', '12', '13', '15'] : ['14', '15'];
++        list = allowed.map(code => list.find(item => String(item.k) === code)).filter(Boolean);
++      }
++      return <Select size="small" value={value === '' || value == null ? undefined : value} allowClear showSearch
++        dropdownClassName={styles.optionDropdown}
++        mode={field.type === 'multi' ? 'multiple' : undefined} optionFilterProp="children"
++        disabled={field.readOnly} style={{ width: '100%' }} placeholder="请选择" onChange={selected => changeField(field, selected || (field.type === 'multi' ? [] : ''))}>
++        {list.map(item => <Option key={String(item.k)} value={String(item.k)}
++          disabled={field.key === 'bnf_type' && (item.disabled === true || (
++            !(draft.bnf_type || []).includes(String(item.k)) &&
++            !normalizeBnfTypeSelection((draft.bnf_type || []).concat(String(item.k))).includes(String(item.k))
++          ))}>
++          {item.v}
++        </Option>)}
++      </Select>;
++    }
++    if (field.type === 'textarea') return <Input.TextArea rows={2} placeholder="请输入" value={value || ''} onChange={event => changeField(field, event.target.value)} />;
++    return <Input size="small" placeholder="请输入" value={value || ''}
++      disabled={field.key === 'related_name' && mode === 'edit'}
++      onChange={event => changeField(field, event.target.value)} />;
++  };
++
++  const formFields = benefitFields(draft, special, base || {}, dictData).reduce((result, field) => {
++    result[field.key] = field;
++    return result;
++  }, {});
++  const renderFormItem = (field, showLabel = true) => {
++    return <Form.Item label={showLabel ? field.label : undefined} required={field.required}
++      validateStatus={errors[field.key] ? 'error' : undefined} help={errors[field.key]}>
++      {renderControl(field)}
++    </Form.Item>;
++  };
++
++  const getCardFields = item => {
++    const fields = benefitFields(item, special, base || {}, dictData);
++    const fieldsByKey = new Map(fields.map(field => [field.key, field]));
++    const order = new Set([
++      'bnf_type',
++      ...benefitOwnershipSections(item.bnf_type).flatMap(group => group.fields),
++      ...fields.map(field => field.key).filter(key => !cardPersonalOrder.includes(key)),
++      ...cardPersonalOrder
++    ]);
++    order.delete('related_name');
++    if (!item.bnf_type?.length) order.delete('bnf_type');
++    return Array.from(order, key => fieldsByKey.get(key)).filter(Boolean);
++  };
++
++  const columns = [
++    { title: '序号', width: 55, render: (_, item, index) => index + 1 },
++    { title: '姓名', dataIndex: 'related_name', width: 110 },
++    { title: '性别', width: 80, render: (_, item) => benefitValue(item, { key: 'gender', dict: 'benefit_gender_list' }, dictData) },
++    { title: '受益所有权类型', width: 260, render: (_, item) => benefitValue(item,
++      { key: 'bnf_type', type: 'multi', dict: 'bnf_type_new_list' }, dictData) },
++    { title: '国籍', width: 100, render: (_, item) => benefitValue(item, { key: 'nationality', dict: 'nationality_list' }, dictData) },
++    { title: '出生日期', dataIndex: 'birthday', width: 115 },
++    { title: '证件类型', width: 150, render: (_, item) => benefitValue(item, { key: 'id_type', dict: 'id_type_gr_list' }, dictData) },
++    { title: '证件号码', dataIndex: 'id_no', width: 185 },
++    { title: '证件有效期', width: 225, render: (_, item) => (item.id_begindate || '-') + ' 至 ' + (item.id_enddate || '-') },
++    { title: '手机', dataIndex: 'mobno1', width: 135 },
++    { title: '固定电话', dataIndex: 'mobno2', width: 135 },
++    { title: '联系地址', dataIndex: 'address', width: 200 }
++  ];
++
++  return <Card id={props.id || 'beneficialOwner'} className="box-card" title="受益所有人"
++    extra={editable && <div className={styles.actions}>
++      {base === null && <Button size="small" onClick={changeBase}>
++        {needsSupplement ? '补录受益人基础信息' : '基础信息添加'}
++      </Button>}
++      <Button type="primary" size="small" loading={busy} onClick={() => open()}>添加</Button>
++    </div>}>
++    {base && !needsSupplement && <Card size="small" title="受益人基础信息" className={styles.baseCard}
++      extra={editable && <span><Button type="link" size="small" onClick={deleteBase}>删除</Button>
++        <Button type="link" size="small" onClick={changeBase}>编辑</Button></span>}>
++      <Row gutter={24}>{benefitBaseFields.map(field => <Col span={8} key={field.key}>
++        <div className={styles.label}>{field.label}</div><div className={styles.value}>{benefitValue(base, field, dictData)}</div>
++      </Col>)}</Row>
++    </Card>}
++    {!rows.length && <div className={styles.empty}>暂无受益人信息</div>}
++    {rows.length > 0 && <div className={styles.listTitle}>受益人信息</div>}
++    {rows.map(item => <Card key={item.related_id} size="small" className={styles.personCard}
++      title={<span>{item.related_name || '-'} <Tag color="green">自然人</Tag></span>}
++      extra={editable && <span><Button type="link" size="small" onClick={() => remove(item)}>删除</Button>
++        <Button type="link" size="small" loading={busy} onClick={() => open(item)}>编辑</Button></span>}>
++      <Row gutter={24}>{getCardFields(item).map(field =>
++        <Col span={field.wide ? 24 : 8} key={field.key} className={styles.displayField}>
++          <span className={styles.label}>{field.label}：</span><span className={styles.value}>{benefitValue(item, field, dictData)}</span>
++        </Col>)}</Row>
++    </Card>)}
++    <RelatedPerson {...props} relatedInfo={[]} relatedType="5" editable={false} attachmentOnly />
++
++    <Modal title="受益人基础信息" visible={baseVisible} width="80%" maskClosable={false}
++      confirmLoading={baseSaving} cancelButtonProps={{ disabled: baseSaving }}
++      onCancel={() => { if (!baseSaving) setBaseVisible(false); }} onOk={saveBase}>
++      <Form layout="vertical">
++        <Row gutter={24}><Col span={12}>
++          <Form.Item label="企业性质" required validateStatus={errors.company_type ? 'error' : undefined} help={errors.company_type}>
++            <Select value={baseDraft.company_type || undefined} showSearch optionFilterProp="children" allowClear
++              style={{ width: '100%' }} onChange={value => {
++                setBaseDraft({ ...baseDraft, company_type: value || '', bo_type: getBenefitBoType(value) });
++                setErrors({});
++              }}>
++              {orderedBenefitCompanies(dictData.benefit_company_no_list || []).map(item =>
++                <Option key={String(item.k)} value={String(item.k)}>{item.v}</Option>)}
++            </Select>
++          </Form.Item>
++        </Col><Col span={12}><Form.Item label="受益所有人是否需识别">
++          <Select disabled value={baseDraft.bo_type || undefined} placeholder="根据企业性质自动生成" style={{ width: '100%' }}>
++            {(dictData.benefit_flag_list || []).map(item => <Option key={String(item.k)} value={String(item.k)}>{item.v}</Option>)}
++          </Select>
++        </Form.Item></Col></Row>
++        <div className={styles.warning}>如适用才勾选，请谨慎选择</div>
++        {['01', '02'].map(value => <div key={value} className={styles.radio}>
++          <Radio checked={baseDraft.full_info_flag === value} onClick={() => {
++            setBaseDraft({ ...baseDraft, full_info_flag: baseDraft.full_info_flag === value ? '' : value });
++          }}>{benefitValue({ full_info_flag: value }, { key: 'full_info_flag' }, dictData)}</Radio>
++        </div>)}
++        {baseDraft.full_info_flag === '01' && <div className={styles.warning}>
++          <div>1、国有企业为经官方信息验证并确认属于国有独资公司、国有控股公司、全民所有制企业。</div>
++          <div>2、勾选后，至少填写姓名、性别、国籍、出生日期。</div>
++          <div>3、底稿6-1 受益所有人身份证明文件的复印件请上传用于身份识别的照片。</div>
++        </div>}
++        {baseDraft.full_info_flag === '02' && <div className={styles.warning}>
++          勾选后，新客户仍为草稿状态，不进入审核流程；老客户自动设为强限制客户。
++        </div>}
++      </Form>
++    </Modal>
++
++    <Modal title={mode === 'add' ? '新增受益所有人' : '修改受益所有人'} visible={visible} width="80%"
++      className={styles.benefitDialog} style={{ top: '6vh' }}
++      maskClosable={false} destroyOnClose onCancel={() => { if (!busy) setVisible(false); }}
++      footer={[
++        <Button key="cancel" disabled={busy} onClick={() => setVisible(false)}>取消</Button>,
++        <Button key="next" type="primary" loading={busy} onClick={() => submit(true)}>提交并录入下一条</Button>,
++        <Button key="submit" type="primary" loading={busy} onClick={() => submit(false)}>提交</Button>
++      ]}>
++      <Spin spinning={busy}>
++        <div className={styles.listTitle}>已有受益人信息</div>
++        <Table className={styles.existingTable} columns={columns} dataSource={rows} rowKey="related_id" size="small" bordered
++          locale={{ emptyText: '暂无受益人信息' }}
++          pagination={false} loading={listLoading} scroll={{ x: 1800, y: 240 }} />
++        <Form layout="vertical" className={styles.form}>
++          <Row gutter={24}><Col span={24}>{renderFormItem(formFields.bnf_type)}</Col></Row>
++          {benefitOwnershipSections(draft.bnf_type).map(group => {
++            const fields = <Row gutter={24}>{group.fields.filter(key => formFields[key]).map(key =>
++              <Col key={key} span={formSpans[key] || 8} className={styles.singleField}>
++                {renderFormItem(formFields[key])}
++              </Col>
++            )}</Row>;
++            const title = benefitValue({ bnf_type: group.codes }, formFields.bnf_type, dictData);
++            return draft.bnf_type.length >= 2 ?
++              <Card key={group.fields[0]} size="small" title={title} className={styles.baseCard}>{fields}</Card> :
++              <React.Fragment key={group.fields[0]}>{fields}</React.Fragment>;
++          })}
++          {formGroups.map((group, index) => {
++            const keys = group.filter(key => key === 'id_validity' || formFields[key]);
++            if (!keys.length) return null;
++            return <Row gutter={24} key={index}>
++              {keys.map(key => {
++                if (key === 'id_validity') return <Col span={8} key={key} className={styles.singleField}>
++                  <Form.Item label="证件有效期" required={formFields.id_begindate.required || formFields.id_enddate.required}>
++                    <div className={styles.dateHint}>如需手动填写，请按照“1990-01-01”的格式填写</div>
++                    <div className={styles.dateRange}>
++                      {renderFormItem(formFields.id_begindate, false)}
++                      <span>~</span>
++                      {renderFormItem(formFields.id_enddate, false)}
++                    </div>
++                  </Form.Item>
++                </Col>;
++                const span = formSpans[key] || 8;
++                return <Col span={span} key={key}
++                  className={span === 24 ? styles.fullField : (span === 16 ? styles.doubleField : styles.singleField)}>
++                  {renderFormItem(formFields[key])}
++                </Col>;
++              })}
++            </Row>;
++          })}
++        </Form>
++      </Spin>
++    </Modal>
++  </Card>;
++}
++export default BeneficialOwner;
+diff --git a/src/pages/ibcm004/components/BeneficialOwner/index.module.less b/src/pages/ibcm004/components/BeneficialOwner/index.module.less
+new file mode 100644
+index 0000000..a974c58
+--- /dev/null
++++ b/src/pages/ibcm004/components/BeneficialOwner/index.module.less
+@@ -0,0 +1,39 @@
++.actions { display: flex; gap: 8px; }
++.baseCard, .personCard { margin-bottom: 12px; }
++.label { color: #606266; font-weight: 600; white-space: normal; overflow-wrap: break-word; }
++.value { color: #606266; white-space: normal; word-break: break-all; }
++.displayField { margin-bottom: 10px; }
++.empty { color: #8d8b8b; text-align: center; padding: 24px; }
++.warning { color: #f56c6c; line-height: 1.6; margin: 12px 0; }
++.radio { margin: 10px 0; :global(.ant-radio-wrapper) { white-space: normal; } }
++.listTitle { font-size: 14px; font-weight: 600; margin-bottom: 8px; }
++.form { margin-top: 16px;
++  :global(.ant-form-item-label) { white-space: normal; line-height: 1.5; min-height: 24px; }
++  :global(.ant-form-item) { margin-bottom: 18px; }
++  :global(.ant-select-selection__choice) { white-space: normal; height: auto; }
++  :global(.ant-input), :global(.ant-select-selection--single), :global(.ant-input-number) { height: 28px; }
++  :global(.ant-select-selection__rendered), :global(.ant-input-number-input) { line-height: 26px; }
++  :global(.ant-input-number-input) { height: 26px; }
++  :global(.ant-select-selection--multiple) { min-height: 28px; }
++}
++.benefitDialog {
++  padding-bottom: 0;
++  :global(.ant-modal-content) { max-height: 88vh; display: flex; flex-direction: column; }
++  :global(.ant-modal-header), :global(.ant-modal-footer) { flex-shrink: 0; }
++  :global(.ant-modal-body) { flex: 1; min-height: 0; overflow-y: auto; padding: 20px; }
++}
++.singleField :global(.ant-form-item-control-wrapper) { max-width: 345px; }
++.doubleField :global(.ant-form-item-control-wrapper) { max-width: 830px; }
++.fullField :global(.ant-form-item-control-wrapper) { max-width: 1320px; }
++.dateRange {
++  display: flex; gap: 8px;
++  > :global(.ant-form-item) { flex: 1; min-width: 0; margin-bottom: 0; }
++  > span { line-height: 28px; }
++  :global(.ant-calendar-picker) { width: 100%; }
++}
++.dateHint { color: #f56c6c; font-size: 12px; line-height: 1.5; margin-bottom: 4px; }
++.existingTable {
++  :global(.ant-table-thead > tr > th) { background: #edf3fe; }
++  :global(.ant-table) { font-size: 12px; }
++}
++.optionDropdown :global(.ant-select-dropdown-menu-item) { white-space: normal; word-break: break-all; line-height: 1.5; }
+diff --git a/src/pages/ibcm004/components/FxqSpecial/index.js b/src/pages/ibcm004/components/FxqSpecial/index.js
+index 7c0195a..e95fa73 100644
+--- a/src/pages/ibcm004/components/FxqSpecial/index.js
++++ b/src/pages/ibcm004/components/FxqSpecial/index.js
+@@ -435,7 +435,9 @@ const FxqSpecial = forwardRef(({ basicInfo, dictData, clientId, editable = false
+     };
+ 
+     return (
+-        <Card className="box-card" id="fxqSpecial" title="反洗钱特殊情况">
++        <Card className="box-card" id="fxqSpecial" title={<span>反洗钱特殊情况
++          <span style={{ color: '#f56c6c', fontSize: 14, fontWeight: 'normal' }}>（根据外规营业执照必须提交，此处特殊情况仅针对除营业执照、受益所有人之外的信息和底稿不完善）</span>
++        </span>}>
+ 
+             {/* 反洗钱特殊情况申请 */}
+             <div style={{ marginTop: '20px', padding: '20px' }}>
+diff --git a/src/pages/ibcm004/components/PDFExporter/index.js b/src/pages/ibcm004/components/PDFExporter/index.js
+index 86349ce..f5288e3 100644
+--- a/src/pages/ibcm004/components/PDFExporter/index.js
++++ b/src/pages/ibcm004/components/PDFExporter/index.js
+@@ -1,4 +1,5 @@
+ import React from 'react';
++import { benefitBaseFields, benefitFields, benefitValue } from '../../utils/beneficiary';
+ 
+ // ============ 样式注入 ============
+ const styleSheet = `
+@@ -148,6 +149,7 @@ const PDFContent = React.forwardRef((props, ref) => {
+     relatedInfo3 = [],
+     relatedInfo4 = [],
+     relatedInfo5 = [],
++    benefitBase,
+     organFlag = '1',
+     dictData = {},
+     visible = false
+@@ -432,34 +434,34 @@ const PDFContent = React.forwardRef((props, ref) => {
+ 
+   // 渲染受益所有人
+   const renderBeneficiary = () => {
+-    return renderPersonList('受益所有人信息', relatedInfo5, (item) => (
+-      <>
+-        <div className="pdf-table-row">
+-          <div className="pdf-cell-label pdf-col-3">受益所有人姓名</div>
+-          <div className="pdf-cell-value pdf-col-5">{item.related_name || '-'}</div>
+-          <div className="pdf-cell-label pdf-col-3">{item.organ_flag === '1' ? '国家或地区' : '国籍'}</div>
+-          <div className="pdf-cell-value pdf-col-5">{formatDictMap(dictData, 'nationality_list', item.nationality)}</div>
+-          <div className="pdf-cell-label pdf-col-3">证件类型</div>
+-          <div className="pdf-cell-value pdf-col-5">{formatDictMap(dictData, 'id_type_list', item.id_type)}</div>
++    const base = benefitBase || {};
++    const baseOnly = relatedInfo5.length === 0 && !!benefitBase;
++    const title = baseOnly ? '受益人基础信息' : '受益所有人信息';
++    return renderPersonList(title, baseOnly ? [base] : relatedInfo5, item => {
++      const fields = baseOnly ? benefitBaseFields :
++        benefitBaseFields.concat(benefitFields(item, false, base, dictData));
++      const groups = [];
++      fields.forEach(field => {
++        const last = groups[groups.length - 1];
++        if (field.wide || !last || last.length === 3 || last[0].wide) groups.push([field]);
++        else last.push(field);
++      });
++      return groups.map((group, index) => (
++        <div className="pdf-table-row" key={index}>
++          {group.map(field => (
++            <React.Fragment key={field.key}>
++              <div className="pdf-cell-label pdf-col-3" style={{
++                whiteSpace: 'normal', wordBreak: 'break-all', overflowWrap: 'break-word', lineHeight: 1.5
++              }}>{field.label}</div>
++              <div className="pdf-cell-value" style={{
++                width: group.length === 1 ? '87.5%' : (group.length === 2 ? '37.5%' : '20.83%'),
++                whiteSpace: 'normal', wordBreak: 'break-all'
++              }}>{benefitValue(benefitBaseFields.includes(field) ? base : item, field, dictData)}</div>
++            </React.Fragment>
++          ))}
+         </div>
+-        <div className="pdf-table-row">
+-          <div className="pdf-cell-label pdf-col-3">证件号码</div>
+-          <div className="pdf-cell-value pdf-col-5">{item.id_no || '-'}</div>
+-          <div className="pdf-cell-label pdf-col-3">证件有效期期限</div>
+-          <div className="pdf-cell-value pdf-col-5">{item.id_begindate || '-'}至{item.id_enddate || '-'}</div>
+-          <div className="pdf-cell-label pdf-col-3">出生年月</div>
+-          <div className="pdf-cell-value pdf-col-5">{item.birthday || '-'}</div>
+-        </div>
+-        <div className="pdf-table-row">
+-          <div className="pdf-cell-label pdf-col-3">股权/表决权比例</div>
+-          <div className="pdf-cell-value pdf-col-5">{item.shareholding_ratio ? `${item.shareholding_ratio}%` : '-'}</div>
+-          <div className="pdf-cell-label pdf-col-3">受益所有人类型</div>
+-          <div className="pdf-cell-value pdf-col-5">{formatDictMap(dictData, 'beneficiary_list', item.beneficiary)}</div>
+-          <div className="pdf-cell-label pdf-col-3">联系地址</div>
+-          <div className="pdf-cell-value pdf-col-5">{item.address || '-'}</div>
+-        </div>
+-      </>
+-    ));
++      ));
++    });
+   };
+ 
+   return (
+@@ -520,4 +522,4 @@ const PDFContent = React.forwardRef((props, ref) => {
+   );
+ });
+ 
+-export default PDFContent;
+\ No newline at end of file
++export default PDFContent;
+diff --git a/src/pages/ibcm004/components/RelatedPerson/index.js b/src/pages/ibcm004/components/RelatedPerson/index.js
+index 8de4f0c..bed0912 100644
+--- a/src/pages/ibcm004/components/RelatedPerson/index.js
++++ b/src/pages/ibcm004/components/RelatedPerson/index.js
+@@ -4,6 +4,7 @@ import { Resizable } from 'react-resizable';
+ import 'react-resizable/css/styles.css';
+ import moment from 'moment';
+ import services from '../../services/index';
++import { normalizeRelatedInfo, relatedInfoPayload } from '../../utils/beneficiary';
+ import store from '@/store';
+ import useFilePreviewWindow from '@/hooks/useFilePreviewWindow';
+ 
+@@ -33,6 +34,7 @@ const ResizeableTitle = (props) => {
+ function RelatedPerson({
+     title,
+     id,
++    attachmentOnly = false,
+     relatedType,
+     relatedInfo = [],
+     attachments = [],
+@@ -181,6 +183,16 @@ function RelatedPerson({
+         return item ? item.v : '-';
+     };
+ 
++    const formatCertificateType = record => {
++        const code = String(record.id_type ?? record.idType ?? '').trim();
++        if (!code) return '-';
++        const dictType = String(record.organ_flag ?? record.organFlag) === '1' ?
++            'id_type_jg_list' : 'id_type_gr_list';
++        const options = (dictData[dictType] || []).concat(dictData.id_type_list || []);
++        const option = options.find(item => String(item.k).trim() === code);
++        return option?.v || '-';
++    };
++
+     // 响应附件刷新事件
+ 
+     // 重新加载所有关联人信息的函数
+@@ -222,30 +234,7 @@ function RelatedPerson({
+             const allRelatedInfo = {};
+             results.forEach((result, index) => {
+                 // 添加字段名映射，将驼峰式转换为下划线式
+-                const mappedData = result.data.map(item => ({
+-                        address: item.address,
+-                        beneficiary: item.beneficiary,
+-                        birthday: item.birthday,
+-                        client_id: item.clientId,
+-                        create_time: item.createTime,
+-                        create_user: item.createUser,
+-                        id_begindate: item.idBegindate,
+-                        id_enddate: item.idEnddate,
+-                        id_no: item.idNo,
+-                        id_type: item.idType,
+-                        is_government_dept: item.isGovernmentDept || item.isGovermentDept,
+-                        nationality: item.nationality,
+-                        object_id: item.objectId,
+-                        organ_flag: item.organFlag,
+-                        related_id: item.relatedId,
+-                        related_name: item.relatedName,
+-                        related_type: item.relatedType,
+-                        shareholding_ratio: item.shareholdingRatio,
+-                        update_time: item.updateTime,
+-                        update_user: item.updateUser,
+-                        data_status: item.dataStatus,
+-                        mobno1: item.mobno1
+-                    }));
++                const mappedData = result.data.map(normalizeRelatedInfo);
+                 allRelatedInfo[typeKeys[index]] = mappedData;
+             });
+ 
+@@ -410,8 +399,9 @@ function RelatedPerson({
+ 
+             if (response && response.success && response.data) {
+                 const items = Array.isArray(response.data) ? response.data : JSON.parse(response.data || '[]');
+-                const batchList = items.map(pItem => {
++                const batchList = items.filter(item => String(item.relatedType || item.related_type) !== '5').map(pItem => {
+                     const mappedItem = {
++                        ...relatedInfoPayload(normalizeRelatedInfo(pItem)),
+                         clientId: pItem.clientId,
+                         relatedId: pItem.relatedId,
+                         relatedType: pItem.relatedType,
+@@ -624,30 +614,7 @@ function RelatedPerson({
+                             if (selectResponse && selectResponse.success && selectResponse.data) {
+                                 // 添加字段名映射，将驼峰式转换为下划线式
+                                 const rawData = Array.isArray(selectResponse.data) ? selectResponse.data : JSON.parse(selectResponse.data || '[]');
+-                                const mappedData = rawData.map(item => ({
+-                                    address: item.address,
+-                                    beneficiary: item.beneficiary,
+-                                    birthday: item.birthday,
+-                                    client_id: item.clientId,
+-                                    create_time: item.createTime,
+-                                    create_user: item.createUser,
+-                                    id_begindate: item.idBegindate,
+-                                    id_enddate: item.idEnddate,
+-                                    id_no: item.idNo,
+-                                    id_type: item.idType,
+-                                    is_government_dept: item.isGovernmentDept || item.isGovermentDept,
+-                                    nationality: item.nationality,
+-                                    object_id: item.objectId,
+-                                    organ_flag: item.organFlag,
+-                                    related_id: item.relatedId,
+-                                    related_name: item.relatedName,
+-                                    related_type: item.relatedType,
+-                                    shareholding_ratio: item.shareholdingRatio,
+-                                    update_time: item.updateTime,
+-                                    update_user: item.updateUser,
+-                                    data_status: item.dataStatus,
+-                                    mobno1: item.mobno1
+-                                }));
++                                const mappedData = rawData.map(normalizeRelatedInfo);
+ 
+                                 // 将数据传递给父组件
+                                 setTimeout(() => {
+@@ -720,9 +687,10 @@ function RelatedPerson({
+                 const createUser = userInfo?.username || userInfo?.userId || '';
+ 
+                 // 调用更新接口 - 根据后端接口文档调整参数格式
+-                const updateResponse = await services.updateOrganEntity({
++                const updateResponse = await services.updateRelatedEntity({
+                     clientId: clientId,
+                     relatedName: baseParams.relatedName,
++                    sourceRelatedId: currentRecord.related_id || currentRecord.relatedId,
+                     organEntityList: updatedBatchList,
+                     createUser: createUser
+                 });
+@@ -963,6 +931,34 @@ function RelatedPerson({
+         }
+     ];
+ 
++    const attachmentContent = (
++                <div style={{ marginTop: '16px', paddingTop: '16px', borderTop: '1px solid #f0f0f0' }}>
++                    <h3 style={{ marginBottom: '10px', fontSize: '14px', color: '#303133' }}>
++                        附件信息&nbsp;
++                        <Tooltip placement="right" title={
++                            relatedType === '1' ? '请上传法定代表人身份证明文件的复印件' :
++                            relatedType === '2' ? '请上传营业执照复印件（控股股东如为非自然人-公司）、控股股东身份证明文件的复印件（如为自然人）' :
++                            relatedType === '3' ? '请上传营业执照复印件（实际控制人如为非自然人-公司）、实际控制人身份证明文件的复印件（如为自然人）' :
++                            relatedType === '4' ? '请上传授权代表人身份证明文件的复印件、授权委托书（授权代表人非法代时适用）' :
++                            relatedType === '5' ? '请上传受益所有人的身份证明文件的复印件；确认受益所有人的证明文件，包括但不限于股权架构图、公司章程、委托持股协议、一致行动协议、表决权差异安排协议、任命文件等；关于股权/表决权等比例计算的说明（如涉及比例）；在受益所有人信息查询管理系统（BOMIS系统）备案的信息截图（如有）。' :
++                            ''
++                        }>
++                            <Icon type="question-circle" />
++                        </Tooltip>
++                    </h3>
++                    <Table
++                        dataSource={attachments}
++                        columns={attachmentColumns}
++                        components={attachmentTableComponents}
++                        pagination={false}
++                        size="small"
++                        className="related-person-attachment-table"
++                        scroll={{ x: 770 }}
++                    />
++                </div>
++    );
++    if (attachmentOnly) return attachmentContent;
++
+     if (relatedInfo.length === 0 && !editable) {
+         return (
+             <Card className="box-card" id={id} title={title}>
+@@ -1036,7 +1032,7 @@ function RelatedPerson({
+                                 <span style={{ color: '#909399', fontWeight: '500', marginRight: '8px' }}>
+                                     证件类型:
+                                 </span>
+-                                {formatDictMap('id_type_list', item.id_type) || '-'}
++                                {formatCertificateType(item)}
+                             </Col>
+                             <Col span={8}>
+                                 <span style={{ color: '#909399', fontWeight: '500', marginRight: '8px' }}>
+@@ -1115,30 +1111,7 @@ function RelatedPerson({
+ 
+             {/* 附件信息 */}
+             {
+-                <div style={{ marginTop: '16px', paddingTop: '16px', borderTop: '1px solid #f0f0f0' }}>
+-                    <h3 style={{ marginBottom: '10px', fontSize: '14px', color: '#303133' }}>
+-                        附件信息&nbsp;
+-                        <Tooltip placement="right" title={
+-                            relatedType === '1' ? '请上传法定代表人身份证明文件的复印件' :
+-                            relatedType === '2' ? '请上传营业执照复印件（控股股东如为非自然人-公司）、控股股东身份证明文件的复印件（如为自然人）' :
+-                            relatedType === '3' ? '请上传营业执照复印件（实际控制人如为非自然人-公司）、实际控制人身份证明文件的复印件（如为自然人）' :
+-                            relatedType === '4' ? '请上传授权代表人身份证明文件的复印件、授权委托书（授权代表人非法代时适用）' :
+-                            relatedType === '5' ? '请上传受益所有人的身份证明文件的复印件；确认受益所有人的证明文件，包括但不限于股权架构图、公司章程、委托持股协议、一致行动协议、表决权差异安排协议、任命文件等；关于股权/表决权等比例计算的说明（如涉及比例）；在受益所有人信息查询管理系统（BOMIS系统）备案的信息截图（如有）。' :
+-                            ''
+-                        }>
+-                            <Icon type="question-circle" />
+-                        </Tooltip>
+-                    </h3>
+-                    <Table
+-                        dataSource={attachments}
+-                        columns={attachmentColumns}
+-                        components={attachmentTableComponents}
+-                        pagination={false}
+-                        size="small"
+-                        className="related-person-attachment-table"
+-                        scroll={{ x: 770 }}
+-                    />
+-                </div>
++                attachmentContent
+             }
+ 
+             {/* 编辑/添加关联人弹窗 */}
+@@ -1674,4 +1647,4 @@ function RelatedPerson({
+ };
+ 
+ // 使用Form.create()包装组件以获取form实例
+-export default Form.create()(RelatedPerson);
+\ No newline at end of file
++export default Form.create()(RelatedPerson);
+diff --git a/src/pages/ibcm004/services/index.tsx b/src/pages/ibcm004/services/index.tsx
+index df15657..9aaac61 100644
+--- a/src/pages/ibcm004/services/index.tsx
++++ b/src/pages/ibcm004/services/index.tsx
+@@ -11,6 +11,50 @@ import store from '@/store';
+ 
+ 
+ export default {
++  // 二期受益人字段随每次弹窗提交写入临时表；不依赖核验接口。
++  async selectBenefitInfo(params) {
++    return this.selectRelatedInfo({ ...params, relatedType: '5', dataType: '1' });
++  },
++  async saveBenefitInfo(data) {
++    return this.saveOrganEntity([{ ...data, relatedType: '5', organFlag: '0' }]);
++  },
++  async saveBenefitBaseInfo(data) {
++    return await request({
++      url: 'thfxq/saveBenefitBaseInfo',
++      method: 'POST',
++      headers: { 'Content-Type': 'application/json' },
++      data
++    });
++  },
++  async selectBenefitBaseInfo(params) {
++    return request({ url: 'thfxq/selectBenefitBaseInfo', method: 'GET', params });
++  },
++  async deleteBenefitBaseInfo(data) {
++    return request({ url: 'thfxq/deleteBenefitBaseInfo', method: 'POST',
++      headers: { 'Content-Type': 'application/json' }, data });
++  },
++  async updateBenefitInfo(data) {
++    return await request({
++      url: 'thfxq/updateBenefitInfo',
++      method: 'POST',
++      headers: { 'Content-Type': 'application/json' },
++      data: { ...data, relatedType: '5', organFlag: '0' }
++    });
++  },
++  async deleteBenefitInfo(data) {
++    return this.deleteOrganEntity({ ...data, relatedType: '5', organFlag: '0' });
++  },
++  // 此专用入口只维护非受益人角色，避免同名删除重插波及受益人。
++  async updateRelatedEntity(data) {
++    return await request({
++      url: 'thfxq/updateRelatedEntity',
++      method: 'POST',
++      headers: { 'Content-Type': 'application/json' },
++      data
++    });
++  },
++
++
+   async selectDict(data) {
+     return await request({
+       url: 'thfxq/selectDict',
+diff --git a/src/pages/ibcm004/utils/beneficiary.js b/src/pages/ibcm004/utils/beneficiary.js
+new file mode 100644
+index 0000000..b90d775
+--- /dev/null
++++ b/src/pages/ibcm004/utils/beneficiary.js
+@@ -0,0 +1,326 @@
++const aliases = {
++  client_id: 'clientId', related_id: 'relatedId', related_type: 'relatedType',
++  related_name: 'relatedName', organ_flag: 'organFlag', id_type: 'idType', id_no: 'idNo',
++  id_begindate: 'idBegindate', id_enddate: 'idEnddate', is_government_dept: 'isGovernmentDept',
++  object_id: 'objectId', create_user: 'createUser', create_time: 'createTime',
++  update_user: 'updateUser', update_time: 'updateTime', data_status: 'dataStatus',
++  shareholding_ratio: 'shareholdingRatio', company_type: 'companyType',
++  bo_type: 'boType', full_info_flag: 'fullInfoFlag', bnf_type: 'bnfType',
++  benefit_start_date: 'benefitStartDate', benefit_end_date: 'benefitEndDate',
++  seniormgrcn_start_date: 'seniormgrcnStartDate', seniormgrcn_end_date: 'seniormgrcnEndDate'
++};
++
++const ownershipKeys = [
++  'gender', 'mobno2', 'actctrl', 'acthdrat', 'shareratiostartdate', 'shareratioenddate',
++  'actctrlcpny', 'actctrltype', 'obtainactdate', 'terminationactdate', 'actotherforms',
++  'actconuppermarket', 'actconupperentname', 'actconuniscid', 'pribenfit',
++  'actownerprofitratio', 'profitratiostartdate', 'profitratioenddate',
++  'actownerprofitratiovote', 'profitratiovotestartdate', 'profitratiovoteenddate',
++  'seniormgr', 'seniormgrpos', 'actdailymgmtpostother', 'seniormgrcn', 'seniormgrposcn',
++  'ownerrightmgmtpostother'
++];
++const multiKeys = ['bnf_type', 'actctrltype', 'seniormgrpos', 'seniormgrposcn'];
++
++export const toBenefitCodes = value => Array.isArray(value) ? value.slice() :
++  (value == null || value === '' ? [] : String(value).split(',').map(code => code.trim()).filter(Boolean));
++
++export const benefitDate = value => {
++  if (!value) return '';
++  const text = String(value);
++  return /^\d{8}$/.test(text) ? text.replace(/^(\d{4})(\d{2})(\d{2})$/, '$1-$2-$3') : text.slice(0, 10);
++};
++
++// 接口入口统一转成页面使用的下划线字段；保留旧字段，防止维护其他角色时丢数据。
++export function normalizeRelatedInfo(row) {
++  const result = { ...row };
++  Object.keys(aliases).forEach(key => {
++    result[key] = row[key] !== undefined ? row[key] : row[aliases[key]];
++  });
++  result.is_government_dept = result.is_government_dept || row.isGovermentDept;
++  ownershipKeys.forEach(key => { result[key] = row[key] == null ? '' : row[key]; });
++  multiKeys.forEach(key => {
++    result[key] = toBenefitCodes(result[key + '_str'] || result[key]);
++    result[key + '_str'] = result[key].join(',');
++  });
++  ['birthday', 'id_begindate', 'id_enddate', 'shareratiostartdate', 'shareratioenddate',
++    'profitratiostartdate', 'profitratioenddate', 'profitratiovotestartdate', 'profitratiovoteenddate',
++    'obtainactdate', 'terminationactdate', 'benefit_start_date', 'benefit_end_date',
++    'seniormgrcn_start_date', 'seniormgrcn_end_date'].forEach(key => { result[key] = benefitDate(result[key]); });
++  return result;
++}
++
++export function relatedInfoPayload(row) {
++  const result = {};
++  Object.keys(aliases).forEach(key => { result[aliases[key]] = row[key] == null ? '' : row[key]; });
++  ['nationality', 'birthday', 'beneficiary', 'address', 'mobno1'].concat(ownershipKeys).forEach(key => {
++    result[key] = row[key] == null ? '' : row[key];
++  });
++  multiKeys.forEach(key => { result[aliases[key] || key] = toBenefitCodes(row[key]).join(','); });
++  return result;
++}
++
++export const getBenefitBoType = companyType => companyType ? (/^[1-6]/.test(String(companyType)) ? '1' : '2') : '';
++export const hasBenefitBaseInfo = base => !!(base &&
++  String(base.company_type || '').trim() && String(base.bo_type || '').trim());
++export const normalizeBenefitBaseInfo = row => row ? {
++  company_type: row.company_type ?? row.companyType,
++  bo_type: row.bo_type ?? row.boType,
++  full_info_flag: row.full_info_flag ?? row.fullInfoFlag ?? ''
++} : null;
++export const orderedBenefitCompanies = dict => ['A', 'B', 'I']
++  .reduce((list, prefix) => list.concat(dict.filter(item => String(item.k).startsWith(prefix))), [])
++  .concat(dict.filter(item => !['A', 'B', 'I'].includes(String(item.k).charAt(0))));
++
++export const benefitBaseFields = [
++  { key: 'company_type', label: '企业性质', dict: 'benefit_company_no_list' },
++  { key: 'bo_type', label: '受益所有人是否需识别', dict: 'benefit_flag_list' },
++  { key: 'full_info_flag', label: '客户信息披露特殊情况（如有）' }
++];
++
++const benefitOwnershipGroups = [
++  { types: ['NA1', 'NB1', 'ND1'], fields: ['acthdrat', 'shareratiostartdate', 'shareratioenddate'] },
++  { types: ['NA2-1', 'NB2-1', 'ND2-1'], fields: ['actownerprofitratio', 'profitratiostartdate', 'profitratioenddate'] },
++  { types: ['NA2-2', 'NB2-2', 'ND2-2'], fields: ['actownerprofitratiovote', 'profitratiovotestartdate', 'profitratiovoteenddate'] },
++  { types: ['NA3-1', 'NA3-2', 'NB3-1', 'NB3-2', 'ND3'], fields: [
++    'actctrltype', 'actotherforms', 'actconuppermarket', 'actconupperentname', 'actconuniscid', 'obtainactdate', 'terminationactdate', 'actctrlcpny'
++  ] },
++  { fields: [
++    'seniormgrpos', 'actdailymgmtpostother', 'benefit_start_date', 'benefit_end_date'
++  ] },
++  { types: ['NA5'], fields: ['seniormgrposcn', 'ownerrightmgmtpostother', 'seniormgrcn_start_date', 'seniormgrcn_end_date'] }
++];
++
++export function benefitOwnershipSections(types) {
++  const codes = toBenefitCodes(types);
++  return benefitOwnershipGroups.map(group => ({
++    fields: group.fields,
++    codes: codes.filter(code => group.types ? group.types.includes(code) :
++      !benefitOwnershipGroups.some(other => other.types?.includes(code)))
++  })).filter(group => group.codes.length > 0);
++}
++
++export function benefitTypeOptions(dictData, companyType) {
++  const group = String(companyType || '').charAt(0);
++  if (!group) return [];
++  return (dictData.bnf_type_new_list || []).filter(item => String(item.k).startsWith('N' + group))
++    .sort((a, b) => String(a.k).localeCompare(String(b.k), 'en', { numeric: true }));
++}
++
++export function changeBenefitOwnership(item, selection, companyType, preserveLinkedFields = false) {
++  const previous = toBenefitCodes(item.bnf_type);
++  const bnfType = normalizeBnfTypeSelection(selection);
++  const next = { ...item, bnf_type: bnfType, bnf_type_str: bnfType.join(',') };
++  if (!preserveLinkedFields) {
++    const retained = new Set(benefitOwnershipSections(previous.filter(code => bnfType.includes(code)))
++      .map(group => group.fields));
++    benefitOwnershipSections(previous.concat(bnfType)).forEach(group => {
++      if (!retained.has(group.fields)) group.fields.forEach(key => {
++        next[key] = multiKeys.includes(key) ? [] : '';
++        if (multiKeys.includes(key)) next[key + '_str'] = '';
++      });
++    });
++  }
++
++  const added = bnfType.filter(code => !previous.includes(code));
++  if (added.some(code => ['NA3-1', 'NB3-1'].includes(code))) next.actctrlcpny = '2';
++  else if (added.some(code => ['NA3-2', 'NB3-2'].includes(code))) next.actctrlcpny = '3';
++  if (bnfType.includes('NI') || String(companyType || '').startsWith('I')) next.seniormgrpos = ['10'];
++  return next;
++}
++
++export function hasOtherBenefitControl(values, dictData) {
++  const option = (dictData.benefit_actctrltype_list || []).find(item =>
++    /^(?:\d+\s*[-－、]\s*)?(其他|其它)形式$/.test(String(item.v || '').trim()));
++  return !!option && toBenefitCodes(values).includes(String(option.k));
++}
++export function benefitValue(item, field, dictData) {
++  const value = item[field.key];
++  if (field.key === 'full_info_flag') {
++    return { '01': '透明度较高、信息披露充分的客户（如上市公司、国有企业）', '02': '受益人信息不规范' }[value] || '-';
++  }
++  if (field.dict) {
++    const values = field.type === 'multi' ? toBenefitCodes(value) : [value];
++    return values.map(code => {
++      const option = (dictData[field.dict] || []).find(entry => String(entry.k) === String(code));
++      return option ? option.v : (code == null || code === '' ? '-' : String(code));
++    }).join('；') || '-';
++  }
++  return value == null || value === '' ? '-' : String(value);
++}
++
++export function benefitFields(item, isSpecial = false, base = item, dictData = {}) {
++  const required = !isSpecial;
++  const identityRequired = required && base.full_info_flag !== '01';
++  const codes = toBenefitCodes(item.bnf_type);
++  const has = types => types.some(code => codes.includes(code));
++  const fields = [
++    { key: 'related_name', label: '姓名', required: true },
++    { key: 'gender', label: '性别', type: 'select', dict: 'benefit_gender_list', required },
++    { key: 'nationality', label: '国籍', type: 'select', dict: 'nationality_list', required },
++    { key: 'birthday', label: '出生日期', type: 'date', required },
++    { key: 'id_type', label: '证件类型', type: 'select', dict: 'id_type_gr_list', required: identityRequired },
++    { key: 'id_no', label: '证件号码', required: identityRequired },
++    { key: 'id_begindate', label: '证件有效期开始日期', type: 'date', required: identityRequired },
++    { key: 'id_enddate', label: '证件有效期结束日期', type: 'date', required: identityRequired },
++    { key: 'mobno1', label: '联系方式（手机）' },
++    { key: 'mobno2', label: '联系方式（固定电话）' },
++    { key: 'address', label: '联系地址', required: identityRequired, wide: true },
++    { key: 'bnf_type', label: '受益所有权类型', type: 'multi', dict: 'bnf_type_new_list',
++      required, wide: true }
++  ];
++  const add = (key, label, type = 'text', dict, mandatory = required, wide = false) =>
++    fields.push({ key, label, type, dict, required: mandatory, wide });
++  [
++    [['NA1', 'NB1', 'ND1'], 'acthdrat', '持有股权、股份或者合伙权益的比例（%）', 'shareratio', '权益'],
++    [['NA2-1', 'NB2-1', 'ND2-1'], 'actownerprofitratio', '持有收益权的比例（%）', 'profitratio', '收益权'],
++    [['NA2-2', 'NB2-2', 'ND2-2'], 'actownerprofitratiovote', '持有表决权的比例（%）', 'profitratiovote', '表决权']
++  ].forEach(([types, ratio, label, dateKey, kind]) => {
++    if (!has(types)) return;
++    add(ratio, label, 'ratio');
++    add(dateKey + 'startdate', '形成日期（' + kind + '）', 'date');
++    add(dateKey + 'enddate', '终止日期（' + kind + '）', 'date', undefined, false);
++  });
++  if (has(['NA3-1', 'NA3-2', 'NB3-1', 'NB3-2', 'ND3'])) {
++    add('actctrltype', '实施实际控制的内容／方式', 'multi', 'benefit_actctrltype_list', required, true);
++    if (hasOtherBenefitControl(item.actctrltype, dictData)) {
++      add('actotherforms', '其他形式的具体内容', 'textarea', undefined, required, true);
++    }
++    add('obtainactdate', '形成日期（实施实际控制）', 'date');
++    add('terminationactdate', '终止日期（实施实际控制）', 'date', undefined, false);
++  }
++  if (has(['NA3-1', 'NB3-1', 'ND3'])) {
++    add('actconuppermarket', '是否存在上一层备案主体', 'select', 'benefit_yesno_list');
++    if (item.actconuppermarket === 'Y') {
++      add('actconupperentname', '上一层备案主体名称');
++      add('actconuniscid', '上一层备案主体统一社会信用代码');
++    }
++  }
++  if (has(['NA4', 'NB4'])) {
++    add('seniormgrpos', '负责日常经营管理的人员职位', 'multi', 'benefit_seniormgrpos_list', required, true);
++    if (toBenefitCodes(item.seniormgrpos).includes('15')) add('actdailymgmtpostother', '其他负责日常经营管理人员的具体职位', 'text', undefined, required, true);
++  }
++  if (has(['NI']) || String(base.company_type || '').charAt(0) === 'I') {
++    add('seniormgrpos', '负责日常经营管理的人员职位', 'multi', 'benefit_seniormgrpos_list', false, true);
++    fields[fields.length - 1].readOnly = true;
++  }
++  if (has(['NA5'])) {
++    add('seniormgrposcn', '在华最高层级的高级管理人员职位', 'multi', 'benefit_seniormgrposcn_list', required, true);
++    if (toBenefitCodes(item.seniormgrposcn).includes('1')) add('ownerrightmgmtpostother', '在华最高层级的高级管理其他职位', 'text', undefined, required, true);
++    add('seniormgrcn_start_date', '形成日期（在华最高层级的高级管理人员）', 'date');
++    add('seniormgrcn_end_date', '终止日期（在华最高层级的高级管理人员）', 'date', undefined, false);
++  }
++  if (benefitOwnershipSections(codes).some(group => group.fields.includes('benefit_start_date'))) {
++    add('benefit_start_date', '形成日期', 'date');
++    add('benefit_end_date', '终止日期', 'date', undefined, false);
++  }
++  return fields;
++}
++
++const empty = value => value == null || (Array.isArray(value) ? value.length === 0 : String(value).trim() === '');
++const validDate = value => {
++  const date = new Date(value + 'T00:00:00Z');
++  return /^\d{4}-\d{2}-\d{2}$/.test(value) && !isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
++};
++
++export function benefitRecordErrors(item, isSpecial, base = item, dictData = {}) {
++  if (isSpecial) return empty(item.related_name) ? [{ field: 'related_name', message: '姓名不能为空' }] : [];
++  const errors = [];
++  benefitFields(item, isSpecial, base, dictData).forEach(field => {
++    const value = item[field.key];
++    if (field.required && empty(value)) errors.push({ field: field.key, message: field.label + '不能为空' });
++    if (!empty(value) && field.type === 'date' && !validDate(String(value))) errors.push({ field: field.key, message: field.label + '必须为有效的完整日期' });
++    if (!empty(value) && field.type === 'ratio' && (!Number.isFinite(Number(value)) || Number(value) < 0 || Number(value) > 100)) {
++      errors.push({ field: field.key, message: field.label + '须为0至100之间的数字' });
++    }
++  });
++  if (base.full_info_flag === '02') {
++    const mobile = String(item.mobno1 || '').trim(), telephone = String(item.mobno2 || '').trim();
++    if (!mobile && !telephone) errors.push({ field: 'mobno1', message: '请至少填写一项联系方式（手机或固定电话）' });
++  }
++  if (isSpecial && !!item.id_type !== !!item.id_no) {
++    errors.push({ field: 'id_no', message: '证件类型与证件号码必须同时填写或同时留空' });
++  }
++  if (item.id_type === '1' && item.id_no && !/^[1-9]\d{5}(18|19|([23]\d))\d{2}((0[1-9])|(10|11|12))(([0-2][1-9])|10|20|30|31)\d{3}[0-9Xx]$/.test(item.id_no)) {
++    errors.push({ field: 'id_no', message: '请输入正确的证件号码' });
++  }
++  return errors;
++}
++
++export function benefitListErrors(rows, isSpecial, sharedBase, { forSubmit = false, dictData = {} } = {}) {
++  if (String(sharedBase?.bo_type) === '1' && (forSubmit || !rows.length)) return [];
++  if (!isSpecial) {
++    if (sharedBase === undefined) return ['受益人基础信息加载失败，请刷新页面重试'];
++    if (!hasBenefitBaseInfo(sharedBase)) return ['请先填写或补录受益人基础信息'];
++  }
++  if (!rows.length) return ['请添加受益所有人信息'];
++  const errors = [];
++  rows.forEach((row, index) => benefitRecordErrors(row, isSpecial, sharedBase || {}, dictData).forEach(error =>
++    errors.push('第' + (index + 1) + '位受益所有人' + (row.related_name || '') + '：' + error.message)));
++  return errors;
++}
++
++export function newBenefitDraft(row = {}, dictData = {}) {
++  const result = normalizeRelatedInfo({ related_type: '5', organ_flag: '0', data_status: '0', ...row });
++  multiKeys.forEach(key => { result[key] = toBenefitCodes(result[key]); });
++  if (String(result.company_type || '').charAt(0) === 'I') result.seniormgrpos = ['10'];
++  if (result.bnf_type.length === 0) {
++    const selectable = benefitTypeOptions(dictData, result.company_type).filter(item => item.disabled !== true);
++    if (selectable.length === 1) {
++      return changeBenefitOwnership(result, [String(selectable[0].k)], result.company_type, true);
++    }
++  }
++  return result;
++}
++
++export function normalizeBnfTypeSelection(newVal) {
++      var checkVal = (newVal || []).slice();
++      var result = checkVal.slice();
++      if (checkVal.length <= 1) {
++        return result;
++      }
++      var lastItem = checkVal[checkVal.length - 1];
++      if (checkVal.includes('NA1') && ['NA2-1', 'NA2-2', 'NA3-1', 'NA3-2', 'NA4'].includes(lastItem)) {
++        result.pop();
++      }
++      if (checkVal.includes('NA4') && ['NA2-1', 'NA2-2', 'NA3-1', 'NA3-2', 'NA1'].includes(lastItem)) {
++        result.pop();
++      }
++      if ((checkVal.includes('NA2-1') || checkVal.includes('NA2-2'))) {
++        if (checkVal.includes('NA3-1') && ['NA4', 'NA3-2', 'NA1'].includes(lastItem)) { result.pop(); }
++        if (checkVal.includes('NA3-2') && ['NA4', 'NA3-1', 'NA1'].includes(lastItem)) { result.pop(); }
++        if (['NA4', 'NA1'].includes(lastItem)) { result.pop(); }
++      }
++      if (checkVal.includes('NA3-1') && ['NA4', 'NA3-2', 'NA1'].includes(lastItem)) { result.pop(); }
++      if (checkVal.includes('NA3-2') && ['NA4', 'NA3-1', 'NA1'].includes(lastItem)) { result.pop(); }
++
++      if (checkVal.includes('NB1') && ['NB2-1', 'NB2-2', 'NB3-1', 'NB3-2', 'NB4'].includes(lastItem)) {
++        result.pop();
++      }
++      if (checkVal.includes('NB4') && ['NB2-1', 'NB2-2', 'NB3-1', 'NB3-2', 'NB1'].includes(lastItem)) {
++        result.pop();
++      }
++      if ((checkVal.includes('NB2-1') || checkVal.includes('NB2-2'))) {
++        if (checkVal.includes('NB3-1') && ['NB4', 'NB3-2', 'NB1'].includes(lastItem)) { result.pop(); }
++        if (checkVal.includes('NB3-2') && ['NB4', 'NB3-1', 'NB1'].includes(lastItem)) { result.pop(); }
++        if (['NB4', 'NB1'].includes(lastItem)) { result.pop(); }
++      }
++      if (checkVal.includes('NB3-1') && ['NB4', 'NB3-2', 'NB1'].includes(lastItem)) { result.pop(); }
++      if (checkVal.includes('NB3-2') && ['NB4', 'NB3-1', 'NB1'].includes(lastItem)) { result.pop(); }
++
++      if (checkVal.includes('ND1') && ['ND2-1', 'ND2-2', 'ND3', 'ND4'].includes(lastItem)) {
++        result.pop();
++      }
++      if ((checkVal.includes('ND2-1') || checkVal.includes('ND2-2'))) {
++        if (checkVal.includes('ND3') && ['ND4', 'ND1'].includes(lastItem)) { result.pop(); }
++        if (['ND4', 'ND1'].includes(lastItem)) { result.pop(); }
++      }
++      if (checkVal.includes('ND3') && ['ND4', 'ND1'].includes(lastItem)) { result.pop(); }
++
++      if (checkVal.includes('NE1') && ['NE2'].includes(lastItem)) {
++        result.pop();
++      }
++      if (checkVal.includes('NE2') && ['NE1'].includes(lastItem)) {
++        result.pop();
++      }
++      return result;
++    }
+diff --git a/src/pages/ibcm004/utils/dataManager.js b/src/pages/ibcm004/utils/dataManager.js
+index a0c8b9b..5b2498f 100644
+--- a/src/pages/ibcm004/utils/dataManager.js
++++ b/src/pages/ibcm004/utils/dataManager.js
+@@ -1,4 +1,5 @@
+ import request001 from '../services';
++import { normalizeRelatedInfo, normalizeBenefitBaseInfo } from './beneficiary';
+ 
+ /**
+  * 数据管理器 - 负责所有接口数据的获取和转换
+@@ -88,29 +89,11 @@ class DataManager {
+    * @returns {Promise<Object>} 所有字典数据
+    */
+   async loadAllDictData() {
+-    // 检查是否已经缓存了字典数据
+-    if (Object.keys(this.cache.dictData).length > 0) {
+-      const dictData = {};
+-      Object.keys(this.cache.dictData).forEach(key => {
+-        if (key.startsWith('dict_')) {
+-          const cacheData = this.cache.dictData[key];
+-          // 从缓存键中提取字典类型
+-          const dictType = key.replace('dict_', '');
+-          dictData[`${dictType}_list`] = cacheData;
+-        } else if (key.startsWith('select_')) {
+-          const cacheData = this.cache.selectList[key];
+-          // 从缓存键中提取字典类型
+-          const dictType = key.replace('select_', '');
+-          dictData[`${dictType}_list`] = cacheData;
+-        }
+-      });
+-      return dictData;
+-    }
+-
+     const dictConfigs = [
+       { entryNo: '1040', bindData: 'nationality' }, // 国籍
+       { entryNo: 'PROFESSION_CODE', bindData: 'profession_code' }, // 职业分类
+-      { entryNo: 'BENEFICIAL_TYPE', bindData: 'beneficiary' } // 受益所有人类型
++      { entryNo: 'BENEFICIAL_TYPE', bindData: 'beneficiary' },
++      { entryNo: 'BENEFICIAL_TYPENew', bindData: 'bnf_type_new' } // 受益所有人类型
+     ];
+ 
+     const keyConfigs = [
+@@ -124,9 +107,37 @@ class DataManager {
+       { keyName: 'grade_value', bindData: 'grade_value' }, // 风险等级
+       { keyName: 'client_type', bindData: 'client_type' }, // 客户类型
+       { keyName: 'special_matters', bindData: 'special_matters' }, // 特殊事项
+-      { keyName: 'client_status', bindData: 'client_status' } // 客户状态
++      { keyName: 'client_status', bindData: 'client_status' },
++      { keyName: 'benefit_yesno', bindData: 'benefit_yesno' },
++      { keyName: 'benefit_gender', bindData: 'benefit_gender' },
++      { keyName: 'benefit_actctrlcpny', bindData: 'benefit_actctrlcpny' },
++      { keyName: 'benefit_actctrltype', bindData: 'benefit_actctrltype' },
++      { keyName: 'benefit_seniormgrpos', bindData: 'benefit_seniormgrpos' },
++      { keyName: 'benefit_seniormgrposcn', bindData: 'benefit_seniormgrposcn' },
++      { keyName: 'benefit_flag', bindData: 'benefit_flag' },
++      { keyName: 'benefit_company_no', bindData: 'benefit_company_no' } // 客户状态
+     ];
+ 
++    // 检查是否已经缓存了字典数据
++    // 缓存必须覆盖本轮全部配置，并按页面字段名组装，避免遗漏新增的键值字典。
++    if (dictConfigs.every(config => this.cache.dictData[`dict_${config.entryNo}`]) &&
++        keyConfigs.every(config => this.cache.selectList[`select_${config.bindData}`])) {
++      const dictData = {};
++      dictConfigs.forEach(config => {
++        const cacheData = this.cache.dictData[`dict_${config.entryNo}`];
++        // 从缓存键中提取字典类型
++        const dictType = config.bindData;
++        dictData[`${dictType}_list`] = cacheData;
++      });
++      keyConfigs.forEach(config => {
++        const cacheData = this.cache.selectList[`select_${config.bindData}`];
++        // 从缓存键中提取字典类型
++        const dictType = config.bindData;
++        dictData[`${dictType}_list`] = cacheData;
++      });
++      return dictData;
++    }
++
+     try {
+       // 并行获取所有字典数据
+       const dictPromises = dictConfigs.map(config =>
+@@ -271,30 +282,7 @@ class DataManager {
+       if (response.success && response.data) {
+         const data = JSON.parse(response.data);
+         // 添加字段名映射，将驼峰式转换为下划线式
+-        const mappedData = data.map(item => ({
+-          address: item.address,
+-          mobno1: item.mobno1,
+-          beneficiary: item.beneficiary,
+-          birthday: item.birthday,
+-          client_id: item.clientId,
+-          create_time: item.createTime,
+-          create_user: item.createUser,
+-          id_begindate: item.idBegindate,
+-          id_enddate: item.idEnddate,
+-          id_no: item.idNo,
+-          id_type: item.idType,
+-          is_government_dept: item.isGovernmentDept,
+-          nationality: item.nationality,
+-          object_id: item.objectId,
+-          organ_flag: item.organFlag,
+-          related_id: item.relatedId,
+-          related_name: item.relatedName,
+-          related_type: item.relatedType,
+-          shareholding_ratio: item.shareholdingRatio,
+-          update_time: item.updateTime,
+-          update_user: item.updateUser,
+-          data_status: item.dataStatus
+-        }));
++        const mappedData = data.map(normalizeRelatedInfo);
+ 
+         this.cache.relatedInfo[cacheKey] = mappedData;
+         return mappedData;
+@@ -342,6 +330,14 @@ class DataManager {
+     }
+   }
+ 
++  async getBenefitBaseInfo(clientId) {
++    const response = await request001.selectBenefitBaseInfo({ clientId });
++    if (!response?.success) {
++      throw new Error(response?.msg || response?.message || '受益人基础信息加载失败');
++    }
++    return normalizeBenefitBaseInfo(response.data);
++  }
++
+   /**
+    * 获取附件信息 - 参考 selectFile 方法
+    * @param {string} clientId - 客户ID
+@@ -592,6 +588,13 @@ class DataManager {
+     }
+   }
+ 
++  updateCachedClientStatus(clientId, clientStatus) {
++    const cached = this.cache.basicInfo;
++    if (cached && cached.client_id === clientId) {
++      this.cache.basicInfo = { ...cached, client_status: clientStatus };
++    }
++  }
++
+   /**
+    * 清除缓存
+    */
+@@ -676,4 +679,4 @@ class DataManager {
+   }
+ }
+ 
+-export default new DataManager();
+\ No newline at end of file
++export default new DataManager();

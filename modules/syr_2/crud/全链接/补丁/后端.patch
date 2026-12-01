@@ -1,0 +1,664 @@
+diff --git a/src/main/java/com/gtja/dts/oaflow/common/R.java b/src/main/java/com/gtja/dts/oaflow/common/R.java
+index d9d7ff7..0d45e8e 100644
+--- a/src/main/java/com/gtja/dts/oaflow/common/R.java
++++ b/src/main/java/com/gtja/dts/oaflow/common/R.java
+@@ -116,6 +116,10 @@ public class R<T> implements Serializable {
+         return this.msg;
+     }
+ 
++    public String getMessage() {
++        return this.msg;
++    }
++
+     public void setCode(final int code) {
+         this.code = code;
+     }
+diff --git a/src/main/java/com/gtja/dts/oaflow/controller/ThfxqController.java b/src/main/java/com/gtja/dts/oaflow/controller/ThfxqController.java
+index 6f744d2..14385ce 100644
+--- a/src/main/java/com/gtja/dts/oaflow/controller/ThfxqController.java
++++ b/src/main/java/com/gtja/dts/oaflow/controller/ThfxqController.java
+@@ -160,7 +160,7 @@ public class ThfxqController {
+             return R.data(JSON.toJSONString(result, SerializerFeature.WriteMapNullValue));
+         } catch (Exception e) {
+             log.error("保存关联人信息失败", e);
+-            return R.fail("保存关联人信息失败: " + e.getMessage());
++            return R.fail(e instanceof IllegalArgumentException ? e.getMessage() : "保存关联人信息失败: " + e.getMessage());
+         }
+     }
+ 
+@@ -193,7 +193,7 @@ public class ThfxqController {
+             return R.data(JSON.toJSONString(result, SerializerFeature.WriteMapNullValue));
+         } catch (Exception e) {
+             log.error("保存关联主体失败", e);
+-            return R.fail("保存关联主体失败: " + e.getMessage());
++            return R.fail(e instanceof IllegalArgumentException ? e.getMessage() : "保存关联主体失败: " + e.getMessage());
+         }
+     }
+ 
+@@ -209,7 +209,55 @@ public class ThfxqController {
+             return R.data(JSON.toJSONString(result, SerializerFeature.WriteMapNullValue));
+         } catch (Exception e) {
+             log.error("更新关联主体失败", e);
+-            return R.fail("更新关联主体失败: " + e.getMessage());
++            return R.fail(e instanceof IllegalArgumentException ? e.getMessage() : "更新关联主体失败: " + e.getMessage());
++        }
++    }
++
++    @PostMapping("/updateBenefitInfo")
++    public R<String> updateBenefitInfo(@RequestBody RelatedInfo benefitInfo) {
++        try {
++            int result = ithfxqService.updateBenefitInfo(benefitInfo);
++            return R.data(JSON.toJSONString(result, SerializerFeature.WriteMapNullValue));
++        } catch (Exception e) {
++            log.error("更新受益所有人失败", e);
++            return R.fail(e instanceof IllegalArgumentException ? e.getMessage() : "更新受益所有人失败: " + e.getMessage());
++        }
++    }
++
++    @PostMapping("/saveBenefitBaseInfo")
++    public R<Map<String, Object>> saveBenefitBaseInfo(@RequestBody RelatedInfo baseInfo) {
++        try {
++            return R.data(ithfxqService.saveBenefitBaseInfo(baseInfo));
++        } catch (Exception e) {
++            log.error("保存受益人基础信息失败", e);
++            return R.fail(e instanceof IllegalArgumentException ? e.getMessage() : "保存受益人基础信息失败: " + e.getMessage());
++        }
++    }
++
++    @GetMapping("/selectBenefitBaseInfo")
++    public R<Map<String, String>> selectBenefitBaseInfo(@RequestParam("clientId") String clientId) {
++        return R.data(ithfxqService.selectBenefitBaseInfo(clientId));
++    }
++
++    @PostMapping("/deleteBenefitBaseInfo")
++    public R<Integer> deleteBenefitBaseInfo(@RequestBody RelatedInfo baseInfo) {
++        try {
++            return R.data(ithfxqService.deleteBenefitBaseInfo(baseInfo.getClientId()));
++        } catch (Exception e) {
++            log.error("删除受益人基础信息失败", e);
++            return R.fail(e instanceof IllegalArgumentException ? e.getMessage() : "删除受益人基础信息失败");
++        }
++    }
++
++    @PostMapping("/updateRelatedEntity")
++    public R<String> updateRelatedEntity(@RequestBody UpdateOrganEntityRequest request) {
++        try {
++            int result = ithfxqService.updateRelatedEntity(request.getClientId(), request.getRelatedName(),
++                    request.getSourceRelatedId(), request.getOrganEntityList(), request.getCreateUser());
++            return R.data(JSON.toJSONString(result, SerializerFeature.WriteMapNullValue));
++        } catch (Exception e) {
++            log.error("更新其他关联人失败", e);
++            return R.fail("更新其他关联人失败: " + e.getMessage());
+         }
+     }
+ 
+diff --git a/src/main/java/com/gtja/dts/oaflow/mapper/thfxq/ThfxqMapper.java b/src/main/java/com/gtja/dts/oaflow/mapper/thfxq/ThfxqMapper.java
+index f097f8a..d8e4669 100644
+--- a/src/main/java/com/gtja/dts/oaflow/mapper/thfxq/ThfxqMapper.java
++++ b/src/main/java/com/gtja/dts/oaflow/mapper/thfxq/ThfxqMapper.java
+@@ -17,6 +17,7 @@ import org.apache.ibatis.mapping.StatementType;
+ import org.apache.ibatis.type.JdbcType;
+ 
+ import java.util.List;
++import java.util.Map;
+ 
+ /**
+  * @author 程婧
+@@ -40,9 +41,43 @@ public interface ThfxqMapper {
+      * @param relatedType
+      * @return
+      */
+-    @Select("select a.* from thjs.t_th_relat_info a where a.client_id = #{clientId} and a.related_type = #{relatedType} and (a.data_status = #{dataType} OR #{dataType} is null) union all select b.* from thjs.t_th_relat_info_tmp b where b.client_id = #{clientId} and b.related_type = #{relatedType}")
++    @Select("select a.* from thjs.t_th_relat_info a where a.client_id = #{clientId} and a.related_type = #{relatedType} and (a.related_type = '5' or a.data_status = #{dataType, jdbcType=VARCHAR} or #{dataType, jdbcType=VARCHAR} is null) union all select b.* from thjs.t_th_relat_info_tmp b where b.client_id = #{clientId} and b.related_type = #{relatedType}")
+     List<RelatedInfo> selectRelatedInfo(@Param("clientId") String clientId, @Param("relatedType") String relatedType, @Param("dataType") String dataType);
+ 
++    @Select("SELECT COMPANY_TYPE AS companyType, BO_TYPE AS boType, FULL_INFO_FLAG AS fullInfoFlag " +
++            "FROM thjs.T_TH_BENEFIT_BASE_INFO WHERE CLIENT_ID = #{clientId}")
++    RelatedInfo selectBenefitBaseInfo(@Param("clientId") String clientId);
++
++    @Update("MERGE INTO thjs.T_TH_BENEFIT_BASE_INFO b " +
++            "USING (SELECT #{clientId, jdbcType=VARCHAR} CLIENT_ID FROM dual) s ON (b.CLIENT_ID = s.CLIENT_ID) " +
++            "WHEN MATCHED THEN UPDATE SET b.COMPANY_TYPE = #{companyType, jdbcType=VARCHAR}, " +
++            "b.BO_TYPE = #{boType, jdbcType=VARCHAR}, b.FULL_INFO_FLAG = #{fullInfoFlag, jdbcType=VARCHAR} " +
++            "WHEN NOT MATCHED THEN INSERT (CLIENT_ID, COMPANY_TYPE, BO_TYPE, FULL_INFO_FLAG) " +
++            "VALUES (s.CLIENT_ID, #{companyType, jdbcType=VARCHAR}, #{boType, jdbcType=VARCHAR}, #{fullInfoFlag, jdbcType=VARCHAR})")
++    int upsertBenefitBaseInfo(RelatedInfo baseInfo);
++
++    @Update("UPDATE thjs.T_TH_CLIENT_INFO c SET CLIENT_STATUS = '2', UPDATE_TIME = SYSDATE " +
++            "WHERE c.CLIENT_ID = #{clientId} AND NVL(c.CLIENT_STATUS, '0') <> '2' " +
++            "AND (c.DATA_STATUS = '1' OR EXISTS (SELECT 1 FROM thjs.T_TH_CLIENT_INFO_HIS h " +
++            "WHERE h.CLIENT_ID = c.CLIENT_ID AND h.DATA_STATUS = '1')) " +
++            "AND NOT EXISTS (SELECT 1 FROM thjs.TB_FXQ_CUST_LIMIT l WHERE l.CUST_ID = c.CLIENT_ID " +
++            "AND TO_CHAR(SYSDATE, 'yyyymmdd') BETWEEN l.BEGIN_DATE AND l.END_DATE)")
++    int restrictSubmittedClient(@Param("clientId") String clientId);
++
++    @Insert("INSERT INTO thjs.TB_FXQ_CUST_ACTIVE_LOG (BUSI_DATE, CUST_TYPE, CUST_ID, CUST_NAME, STATUS, OP_USER) " +
++            "SELECT TO_CHAR(SYSDATE, 'yyyymmdd'), 2, c.CLIENT_ID, c.CLIENT_NAME, '2', #{operatorName} " +
++            "FROM thjs.T_TH_CLIENT_INFO c WHERE c.CLIENT_ID = #{clientId}")
++    int insertBenefitRestrictionLog(@Param("clientId") String clientId, @Param("operatorName") String operatorName);
++
++    @Delete("DELETE FROM thjs.T_TH_BENEFIT_BASE_INFO WHERE CLIENT_ID = #{clientId}")
++    int deleteBenefitBaseInfo(@Param("clientId") String clientId);
++
++    @Update("update thjs.t_th_relat_info set COMPANY_TYPE = #{companyType, jdbcType=VARCHAR}, BO_TYPE = #{boType, jdbcType=VARCHAR}, FULL_INFO_FLAG = #{fullInfoFlag, jdbcType=VARCHAR} where CLIENT_ID = #{clientId} and RELATED_TYPE = '5'")
++    int updateBenefitBaseInfo(RelatedInfo baseInfo);
++
++    @Update("update thjs.t_th_relat_info_tmp set COMPANY_TYPE = #{companyType, jdbcType=VARCHAR}, BO_TYPE = #{boType, jdbcType=VARCHAR}, FULL_INFO_FLAG = #{fullInfoFlag, jdbcType=VARCHAR} where CLIENT_ID = #{clientId} and RELATED_TYPE = '5'")
++    int updateBenefitBaseInfoTmp(RelatedInfo baseInfo);
++
+     /**
+      * 通过clientId和fileTypeNo查询客户附件信息
+      *
+@@ -84,7 +119,10 @@ public interface ThfxqMapper {
+      * @param keyName
+      * @return
+      */
+-    @Select("select a.map_k as k,a.map_v as v from basic_thjs.wb_key a inner join basic_thjs.wb_KEY_TYPE b on a.rid = b.sid where b.key_name = #{keyName}")
++    @Select("<script>" +
++            "select a.map_k as k,a.map_v as v from basic_thjs.wb_key a inner join basic_thjs.wb_KEY_TYPE b on a.rid = b.sid where b.key_name = #{keyName} " +
++            "<if test=\"keyName == 'benefit_company_no'\">order by a.sid</if>" +
++            "</script>")
+     List<WbKey> selectKey(@Param("keyName") String keyName);
+ 
+     /**
+@@ -181,6 +219,54 @@ public interface ThfxqMapper {
+     @Delete("delete from thjs.t_th_relat_info_tmp where client_id = #{clientId} and (organ_flag = #{organFlag} or #{organFlag} is null) and (related_type = #{relatedType} or #{relatedType} is null) and (related_id = #{relatedId})")
+     int deleteFromRelatInfoTmp(@Param("clientId") String clientId, @Param("organFlag") String organFlag, @Param("relatedType") String relatedType, @Param("relatedId") String relatedId);
+ 
++    @Select("SELECT COUNT(*) FROM (" +
++            "SELECT RELATED_ID FROM thjs.t_th_relat_info WHERE CLIENT_ID = #{clientId} AND RELATED_TYPE = '5' AND RELATED_NAME = #{relatedName} " +
++            "UNION ALL SELECT RELATED_ID FROM thjs.t_th_relat_info_tmp WHERE CLIENT_ID = #{clientId} AND RELATED_TYPE = '5' AND RELATED_NAME = #{relatedName})")
++    int countBenefitInfoByName(@Param("clientId") String clientId, @Param("relatedName") String relatedName);
++
++    @Delete("DELETE FROM thjs.t_th_relat_info WHERE CLIENT_ID = #{clientId} AND RELATED_ID = #{relatedId} AND RELATED_TYPE = '5'")
++    int deleteBenefitInfo(@Param("clientId") String clientId, @Param("relatedId") String relatedId);
++
++    @Delete("DELETE FROM thjs.t_th_relat_info_tmp WHERE CLIENT_ID = #{clientId} AND RELATED_ID = #{relatedId} AND RELATED_TYPE = '5'")
++    int deleteBenefitInfoTmp(@Param("clientId") String clientId, @Param("relatedId") String relatedId);
++
++    @Delete("DELETE FROM thjs.t_th_relat_info WHERE CLIENT_ID = #{clientId} AND RELATED_NAME = #{relatedName} " +
++            "AND ORGAN_FLAG = #{organFlag} AND RELATED_TYPE IN ('1', '2', '3', '4')")
++    int deleteOtherRelatedInfoByName(@Param("clientId") String clientId, @Param("relatedName") String relatedName,
++                                     @Param("organFlag") String organFlag);
++
++    @Delete("DELETE FROM thjs.t_th_relat_info_tmp WHERE CLIENT_ID = #{clientId} AND RELATED_NAME = #{relatedName} " +
++            "AND ORGAN_FLAG = #{organFlag} AND RELATED_TYPE IN ('1', '2', '3', '4')")
++    int deleteOtherRelatedInfoTmpByName(@Param("clientId") String clientId, @Param("relatedName") String relatedName,
++                                        @Param("organFlag") String organFlag);
++
++    @Select("SELECT RELATED_TYPE, RELATED_NAME, ORGAN_FLAG, NATIONALITY, BIRTHDAY, ID_TYPE, ID_NO, " +
++            "ID_BEGINDATE, ID_ENDDATE, MOBNO1, 0 AS SOURCE_ORDER FROM thjs.T_TH_RELAT_INFO_TMP " +
++            "WHERE CLIENT_ID = #{clientId} AND RELATED_ID = #{relatedId} " +
++            "UNION ALL SELECT RELATED_TYPE, RELATED_NAME, ORGAN_FLAG, NATIONALITY, BIRTHDAY, ID_TYPE, ID_NO, " +
++            "ID_BEGINDATE, ID_ENDDATE, MOBNO1, 1 AS SOURCE_ORDER FROM thjs.T_TH_RELAT_INFO " +
++            "WHERE CLIENT_ID = #{clientId} AND RELATED_ID = #{relatedId} ORDER BY SOURCE_ORDER")
++    List<RelatedInfo> selectPersonalInfoById(@Param("clientId") String clientId, @Param("relatedId") String relatedId);
++
++    @Update("<script>UPDATE <choose><when test='temporary'>thjs.T_TH_RELAT_INFO_TMP</when>" +
++            "<otherwise>thjs.T_TH_RELAT_INFO</otherwise></choose> " +
++            "<set>" +
++            "<if test=\"changes.containsKey('nationality')\">NATIONALITY = #{changes.nationality, jdbcType=VARCHAR},</if>" +
++            "<if test=\"changes.containsKey('birthday')\">BIRTHDAY = #{changes.birthday, jdbcType=VARCHAR},</if>" +
++            "<if test=\"changes.containsKey('idType')\">ID_TYPE = #{changes.idType, jdbcType=VARCHAR},</if>" +
++            "<if test=\"changes.containsKey('idNo')\">ID_NO = #{changes.idNo, jdbcType=VARCHAR},</if>" +
++            "<if test=\"changes.containsKey('idBegindate')\">ID_BEGINDATE = #{changes.idBegindate, jdbcType=VARCHAR},</if>" +
++            "<if test=\"changes.containsKey('idEnddate')\">ID_ENDDATE = #{changes.idEnddate, jdbcType=VARCHAR},</if>" +
++            "<if test=\"changes.containsKey('mobno1')\">MOBNO1 = <choose><when test='beneficiary'>#{changes.mobno1, jdbcType=VARCHAR}</when>" +
++            "<otherwise>CASE WHEN RELATED_TYPE IN ('1','4') THEN #{changes.mobno1, jdbcType=VARCHAR} ELSE MOBNO1 END</otherwise></choose>,</if>" +
++            "</set> WHERE CLIENT_ID = #{clientId} AND RELATED_NAME = #{relatedName} AND ORGAN_FLAG = '0' " +
++            "<choose><when test='beneficiary'>AND RELATED_TYPE = '5'</when>" +
++            "<when test='onlyMobile'>AND RELATED_TYPE IN ('1','4')</when>" +
++            "<otherwise>AND RELATED_TYPE IN ('1','2','3','4')</otherwise></choose></script>")
++    int syncRelatedPersonalInfo(@Param("clientId") String clientId, @Param("relatedName") String relatedName,
++                                @Param("changes") Map<String, String> changes, @Param("beneficiary") boolean beneficiary,
++                                @Param("onlyMobile") boolean onlyMobile, @Param("temporary") boolean temporary);
++
+     @Select("select * from(select a.* from thjs.t_th_relat_info a where a.client_id = #{clientId, jdbcType=VARCHAR} and a.organ_flag = #{organFlag, jdbcType=VARCHAR} and (a.related_name = #{relatedName, jdbcType=VARCHAR} or #{relatedName, jdbcType=VARCHAR} is null or #{relatedName, jdbcType=VARCHAR} = '') union all select b.* from thjs.t_th_relat_info_tmp b where b.client_id = #{clientId, jdbcType=VARCHAR} and b.organ_flag = #{organFlag, jdbcType=VARCHAR} and (b.related_name = #{relatedName, jdbcType=VARCHAR} or #{relatedName, jdbcType=VARCHAR} is null or #{relatedName, jdbcType=VARCHAR} = ''))t order by t.create_time")
+     List<RelatedInfo> selectOrganEntity(@Param("clientId") String clientId, @Param("organFlag") String organFlag, @Param("relatedName") String relatedName);
+ 
+@@ -268,25 +354,30 @@ public interface ThfxqMapper {
+      * @param relatedInfo 关联人信息
+      * @return 影响行数
+      */
+-    @Insert("INSERT INTO thjs.t_th_relat_info_tmp " +
+-            "(CLIENT_ID, RELATED_TYPE, RELATED_NAME, ORGAN_FLAG, ID_TYPE, ID_NO, ID_BEGINDATE, ID_ENDDATE, " +
+-            "NATIONALITY, BIRTHDAY, IS_GOVERNMENT_DEPT, BENEFICIARY, SHAREHOLDING_RATIO, ADDRESS, MOBNO1, OBJECT_ID, UPDATE_USER, UPDATE_TIME, CREATE_USER, CREATE_TIME, DATA_STATUS) " +
++    // 仅受益人独立修改保留ID，其他入口继续按原规则生成ID。
++    @Insert("<script>INSERT INTO thjs.t_th_relat_info_tmp " +
++            "(" +
++            "<if test=\"preserveRelatedId\">RELATED_ID,</if>" +
++            "CLIENT_ID, RELATED_TYPE, RELATED_NAME, ORGAN_FLAG, ID_TYPE, ID_NO, ID_BEGINDATE, ID_ENDDATE, " +
++            "NATIONALITY, BIRTHDAY, IS_GOVERNMENT_DEPT, BENEFICIARY, SHAREHOLDING_RATIO, ADDRESS, MOBNO1, OBJECT_ID, UPDATE_USER, UPDATE_TIME, CREATE_USER, CREATE_TIME, DATA_STATUS, COMPANY_TYPE, BO_TYPE, FULL_INFO_FLAG, BNF_TYPE, GENDER, MOBNO2, ACTCTRL, ACTHDRAT, SHARERATIOSTARTDATE, SHARERATIOENDDATE, ACTCTRLCPNY, ACTCTRLTYPE, OBTAINACTDATE, TERMINATIONACTDATE, ACTOTHERFORMS, ACTCONUPPERMARKET, ACTCONUPPERENTNAME, ACTCONUNISCID, PRIBENFIT, ACTOWNERPROFITRATIO, PROFITRATIOSTARTDATE, PROFITRATIOENDDATE, ACTOWNERPROFITRATIOVOTE, PROFITRATIOVOTESTARTDATE, PROFITRATIOVOTEENDDATE, SENIORMGR, SENIORMGRPOS, ACTDAILYMGMTPOSTOTHER, SENIORMGRCN, SENIORMGRPOSCN, OWNERRIGHTMGMTPOSTOTHER, BENEFIT_START_DATE, BENEFIT_END_DATE, SENIORMGRCN_START_DATE, SENIORMGRCN_END_DATE) " +
+             "VALUES " +
+-            "(#{clientId, jdbcType=VARCHAR}, #{relatedType, jdbcType=VARCHAR}, #{relatedName, jdbcType=VARCHAR}, #{organFlag, jdbcType=VARCHAR}, #{idType, jdbcType=VARCHAR}, #{idNo, jdbcType=VARCHAR}, #{idBegindate, jdbcType=VARCHAR}, #{idEnddate, jdbcType=VARCHAR}, " +
+-            "#{nationality, jdbcType=VARCHAR}, #{birthday, jdbcType=VARCHAR}, #{isGovernmentDept, jdbcType=VARCHAR}, #{beneficiary, jdbcType=VARCHAR}, #{shareholdingRatio, jdbcType=VARCHAR}, #{address, jdbcType=VARCHAR}, #{mobno1, jdbcType=VARCHAR}, #{objectId, jdbcType=VARCHAR}, (" +
++            "(" +
++            "<if test=\"preserveRelatedId\">#{record.relatedId, jdbcType=VARCHAR},</if>" +
++            "#{record.clientId, jdbcType=VARCHAR}, #{record.relatedType, jdbcType=VARCHAR}, #{record.relatedName, jdbcType=VARCHAR}, #{record.organFlag, jdbcType=VARCHAR}, #{record.idType, jdbcType=VARCHAR}, #{record.idNo, jdbcType=VARCHAR}, #{record.idBegindate, jdbcType=VARCHAR}, #{record.idEnddate, jdbcType=VARCHAR}, " +
++            "#{record.nationality, jdbcType=VARCHAR}, #{record.birthday, jdbcType=VARCHAR}, #{record.isGovernmentDept, jdbcType=VARCHAR}, #{record.beneficiary, jdbcType=VARCHAR}, #{record.shareholdingRatio, jdbcType=VARCHAR}, #{record.address, jdbcType=VARCHAR}, #{record.mobno1, jdbcType=VARCHAR}, #{record.objectId, jdbcType=VARCHAR}, (" +
+             "        COALESCE(" +
+-            "            (SELECT u.user_name FROM basic_thjs.wb_user u WHERE u.user_id = #{updateUser, jdbcType=VARCHAR})," +
+-            "            (SELECT u1.user_name FROM basic_thjs.wb_user_hg u1 WHERE u1.user_id = #{updateUser, jdbcType=VARCHAR})," +
+-            "            #{updateUser, jdbcType=VARCHAR}" +
++            "            (SELECT u.user_name FROM basic_thjs.wb_user u WHERE u.user_id = #{record.updateUser, jdbcType=VARCHAR})," +
++            "            (SELECT u1.user_name FROM basic_thjs.wb_user_hg u1 WHERE u1.user_id = #{record.updateUser, jdbcType=VARCHAR})," +
++            "            #{record.updateUser, jdbcType=VARCHAR}" +
+             "        )" +
+             "    ), sysdate, (" +
+             "        COALESCE(" +
+-            "            (SELECT u.user_name FROM basic_thjs.wb_user u WHERE u.user_id = #{createUser, jdbcType=VARCHAR})," +
+-            "            (SELECT u1.user_name FROM basic_thjs.wb_user_hg u1 WHERE u1.user_id = #{createUser, jdbcType=VARCHAR})," +
+-            "            #{createUser, jdbcType=VARCHAR}" +
++            "            (SELECT u.user_name FROM basic_thjs.wb_user u WHERE u.user_id = #{record.createUser, jdbcType=VARCHAR})," +
++            "            (SELECT u1.user_name FROM basic_thjs.wb_user_hg u1 WHERE u1.user_id = #{record.createUser, jdbcType=VARCHAR})," +
++            "            #{record.createUser, jdbcType=VARCHAR}" +
+             "        )" +
+-            "    ), sysdate, '0')")
+-    int insertRelatedInfoTmp(RelatedInfo relatedInfo);
++            "    ), sysdate, '0', #{record.companyType, jdbcType=VARCHAR}, #{record.boType, jdbcType=VARCHAR}, #{record.fullInfoFlag, jdbcType=VARCHAR}, #{record.bnfType, jdbcType=VARCHAR}, #{record.gender, jdbcType=VARCHAR}, #{record.mobno2, jdbcType=VARCHAR}, #{record.actctrl, jdbcType=VARCHAR}, #{record.acthdrat, jdbcType=VARCHAR}, TO_TIMESTAMP(#{record.shareratiostartdate, jdbcType=VARCHAR}, 'YYYY-MM-DD'), TO_TIMESTAMP(#{record.shareratioenddate, jdbcType=VARCHAR}, 'YYYY-MM-DD'), #{record.actctrlcpny, jdbcType=VARCHAR}, #{record.actctrltype, jdbcType=VARCHAR}, TO_TIMESTAMP(#{record.obtainactdate, jdbcType=VARCHAR}, 'YYYY-MM-DD'), TO_TIMESTAMP(#{record.terminationactdate, jdbcType=VARCHAR}, 'YYYY-MM-DD'), #{record.actotherforms, jdbcType=VARCHAR}, #{record.actconuppermarket, jdbcType=VARCHAR}, #{record.actconupperentname, jdbcType=VARCHAR}, #{record.actconuniscid, jdbcType=VARCHAR}, #{record.pribenfit, jdbcType=VARCHAR}, #{record.actownerprofitratio, jdbcType=VARCHAR}, TO_TIMESTAMP(#{record.profitratiostartdate, jdbcType=VARCHAR}, 'YYYY-MM-DD'), TO_TIMESTAMP(#{record.profitratioenddate, jdbcType=VARCHAR}, 'YYYY-MM-DD'), #{record.actownerprofitratiovote, jdbcType=VARCHAR}, TO_TIMESTAMP(#{record.profitratiovotestartdate, jdbcType=VARCHAR}, 'YYYY-MM-DD'), TO_TIMESTAMP(#{record.profitratiovoteenddate, jdbcType=VARCHAR}, 'YYYY-MM-DD'), #{record.seniormgr, jdbcType=VARCHAR}, #{record.seniormgrpos, jdbcType=VARCHAR}, #{record.actdailymgmtpostother, jdbcType=VARCHAR}, #{record.seniormgrcn, jdbcType=VARCHAR}, #{record.seniormgrposcn, jdbcType=VARCHAR}, #{record.ownerrightmgmtpostother, jdbcType=VARCHAR}, TO_TIMESTAMP(#{record.benefitStartDate, jdbcType=VARCHAR}, 'YYYY-MM-DD'), TO_TIMESTAMP(#{record.benefitEndDate, jdbcType=VARCHAR}, 'YYYY-MM-DD'), TO_TIMESTAMP(#{record.seniormgrcnStartDate, jdbcType=VARCHAR}, 'YYYY-MM-DD'), TO_TIMESTAMP(#{record.seniormgrcnEndDate, jdbcType=VARCHAR}, 'YYYY-MM-DD'))</script>")
++    int insertRelatedInfoTmp(@Param("record") RelatedInfo relatedInfo, @Param("preserveRelatedId") boolean preserveRelatedId);
+ 
+     /**
+      * 根据关联人ID删除关联人信息
+diff --git a/src/main/java/com/gtja/dts/oaflow/pojo/po/thfxq/RelatedInfo.java b/src/main/java/com/gtja/dts/oaflow/pojo/po/thfxq/RelatedInfo.java
+index 69fca67..f15577a 100644
+--- a/src/main/java/com/gtja/dts/oaflow/pojo/po/thfxq/RelatedInfo.java
++++ b/src/main/java/com/gtja/dts/oaflow/pojo/po/thfxq/RelatedInfo.java
+@@ -27,4 +27,40 @@ public class RelatedInfo {
+     private String updateUser;
+     private String updateTime;
+     private String dataStatus;
++
++    private String companyType;
++    private String boType;
++    private String fullInfoFlag;
++    private String bnfType;
++    private String gender;
++    private String mobno2;
++    private String actctrl;
++    private String acthdrat;
++    private String shareratiostartdate;
++    private String shareratioenddate;
++    private String actctrlcpny;
++    private String actctrltype;
++    private String obtainactdate;
++    private String terminationactdate;
++    private String actotherforms;
++    private String actconuppermarket;
++    private String actconupperentname;
++    private String actconuniscid;
++    private String pribenfit;
++    private String actownerprofitratio;
++    private String profitratiostartdate;
++    private String profitratioenddate;
++    private String actownerprofitratiovote;
++    private String profitratiovotestartdate;
++    private String profitratiovoteenddate;
++    private String seniormgr;
++    private String seniormgrpos;
++    private String actdailymgmtpostother;
++    private String seniormgrcn;
++    private String seniormgrposcn;
++    private String ownerrightmgmtpostother;
++    private String benefitStartDate;
++    private String benefitEndDate;
++    private String seniormgrcnStartDate;
++    private String seniormgrcnEndDate;
+ }
+diff --git a/src/main/java/com/gtja/dts/oaflow/pojo/vo/thfxq/UpdateOrganEntityRequest.java b/src/main/java/com/gtja/dts/oaflow/pojo/vo/thfxq/UpdateOrganEntityRequest.java
+index b87608e..2319eaa 100644
+--- a/src/main/java/com/gtja/dts/oaflow/pojo/vo/thfxq/UpdateOrganEntityRequest.java
++++ b/src/main/java/com/gtja/dts/oaflow/pojo/vo/thfxq/UpdateOrganEntityRequest.java
+@@ -9,6 +9,7 @@ import java.util.List;
+ public class UpdateOrganEntityRequest {
+     private String clientId;
+     private String relatedName;
++    private String sourceRelatedId;
+     private List<RelatedInfo> organEntityList;
+     private String createUser;
+ }
+diff --git a/src/main/java/com/gtja/dts/oaflow/service/impl/thfxq/ThfxqServiceImpl.java b/src/main/java/com/gtja/dts/oaflow/service/impl/thfxq/ThfxqServiceImpl.java
+index 16f902f..bcedd2b 100644
+--- a/src/main/java/com/gtja/dts/oaflow/service/impl/thfxq/ThfxqServiceImpl.java
++++ b/src/main/java/com/gtja/dts/oaflow/service/impl/thfxq/ThfxqServiceImpl.java
+@@ -27,6 +27,7 @@ import org.springframework.beans.factory.annotation.Autowired;
+ import org.springframework.beans.factory.annotation.Value;
+ import org.springframework.context.ApplicationContext;
+ import org.springframework.stereotype.Service;
++import org.springframework.transaction.annotation.Transactional;
+ import org.springframework.util.LinkedMultiValueMap;
+ import org.springframework.util.MultiValueMap;
+ import org.springframework.util.StringUtils;
+@@ -194,7 +195,13 @@ public class ThfxqServiceImpl implements ThfxqService {
+     }
+ 
+     @Override
++    @Transactional(rollbackFor = Exception.class)
+     public int deleteOrganEntity(String clientId, String organFlag, String relatedType, String relatedId, String dataStatus) {
++        if ("5".equals(relatedType)) {
++            validateBenefitIdentity(clientId, relatedId);
++            return thfxqMapper.deleteBenefitInfoTmp(clientId, relatedId)
++                    + thfxqMapper.deleteBenefitInfo(clientId, relatedId);
++        }
+         int totalDeleted = 0;
+         // 同时删除正式表和临时表的数据，确保数据能被正确删除
+         totalDeleted += thfxqMapper.deleteFromRelatInfo(clientId, organFlag, relatedType, relatedId);
+@@ -1867,24 +1874,32 @@ public class ThfxqServiceImpl implements ThfxqService {
+ 
+     @Override
+     public int saveRelatedInfo(List<RelatedInfo> relatedInfoList) {
++        validateBenefitBaseInfos(relatedInfoList);
+         int totalAffected = 0;
+         for (RelatedInfo relatedInfo : relatedInfoList) {
+-            totalAffected += thfxqMapper.insertRelatedInfoTmp(relatedInfo);
++            totalAffected += thfxqMapper.insertRelatedInfoTmp(relatedInfo, false);
+         }
+         return totalAffected;
+     }
+ 
+     @Override
++    @Transactional(rollbackFor = Exception.class)
+     public int saveOrganEntity(List<RelatedInfo> organEntityList) {
++        validateBenefitBaseInfos(organEntityList);
+         int totalAffected = 0;
+         for (RelatedInfo organEntity : organEntityList) {
+-            totalAffected += thfxqMapper.insertRelatedInfoTmp(organEntity);
++            if ("5".equals(organEntity.getRelatedType())) {
++                prepareNewBenefit(organEntity);
++                applySavedBenefitBase(organEntity);
++            }
++            totalAffected += thfxqMapper.insertRelatedInfoTmp(organEntity, false);
+         }
+         return totalAffected;
+     }
+ 
+     @Override
+     public int updateOrganEntity(String clientId, String relatedName, List<RelatedInfo> organEntityList, String createUser) {
++        validateBenefitBaseInfos(organEntityList);
+         // 1. 删除同一关联人信息（正式表和临时表）
+         thfxqMapper.deleteRelatedInfoByName(clientId, relatedName);
+         thfxqMapper.deleteRelatedInfoTmpByName(clientId, relatedName);
+@@ -1893,11 +1908,252 @@ public class ThfxqServiceImpl implements ThfxqService {
+         int totalAffected = 0;
+         for (RelatedInfo organEntity : organEntityList) {
+             organEntity.setCreateUser(createUser);
+-            totalAffected += thfxqMapper.insertRelatedInfoTmp(organEntity);
++            totalAffected += thfxqMapper.insertRelatedInfoTmp(organEntity, false);
+         }
+         return totalAffected;
+     }
+ 
++
++    @Override
++    @Transactional(rollbackFor = Exception.class)
++    public int updateBenefitInfo(RelatedInfo benefitInfo) {
++        prepareBenefit(benefitInfo, true);
++        validateBenefitBaseInfo(benefitInfo);
++        applySavedBenefitBase(benefitInfo);
++        RelatedInfo original = thfxqMapper.selectPersonalInfoById(benefitInfo.getClientId(), benefitInfo.getRelatedId())
++                .stream().filter(row -> "5".equals(row.getRelatedType())).findFirst().orElse(null);
++        int deleted = thfxqMapper.deleteBenefitInfoTmp(benefitInfo.getClientId(), benefitInfo.getRelatedId())
++                + thfxqMapper.deleteBenefitInfo(benefitInfo.getClientId(), benefitInfo.getRelatedId());
++        if (deleted == 0) {
++            return 0;
++        }
++        // 沿用弹窗提交写临时表的方式；后续客户保存再转主表，人员ID保持不变。
++        int affected = thfxqMapper.insertRelatedInfoTmp(benefitInfo, true);
++        if (original != null) {
++            syncPersonalInfo(original, benefitInfo, false, true);
++        }
++        return affected;
++    }
++
++    @Override
++    @Transactional(rollbackFor = Exception.class)
++    public Map<String, Object> saveBenefitBaseInfo(RelatedInfo baseInfo) {
++        prepareBenefitBaseInfo(baseInfo);
++        RelatedInfo saved = thfxqMapper.selectBenefitBaseInfo(baseInfo.getClientId());
++        List<RelatedInfo> rows = thfxqMapper.selectRelatedInfo(baseInfo.getClientId(), "5", null);
++        if (saved != null && !rows.isEmpty() &&
++                (!Objects.equals(saved.getCompanyType(), baseInfo.getCompanyType()) ||
++                        !Objects.equals(saved.getBoType(), baseInfo.getBoType()) ||
++                        !sameTextValue(saved.getFullInfoFlag(), baseInfo.getFullInfoFlag()))) {
++            throw new IllegalArgumentException("如需编辑基础信息，请先删除当前所有受益人");
++        }
++        thfxqMapper.upsertBenefitBaseInfo(baseInfo);
++        if (!rows.isEmpty() && (saved == null || rows.stream().anyMatch(row -> !hasBenefitBaseInfo(row)))) {
++            thfxqMapper.updateBenefitBaseInfo(baseInfo);
++            thfxqMapper.updateBenefitBaseInfoTmp(baseInfo);
++        }
++        Map<String, Object> result = new LinkedHashMap<>();
++        result.put("persisted", true);
++        result.put("baseInfo", benefitBaseValues(baseInfo));
++        if ("02".equals(baseInfo.getFullInfoFlag()) && thfxqMapper.restrictSubmittedClient(baseInfo.getClientId()) == 1) {
++            if (!StringUtils.hasText(baseInfo.getUpdateUser())) {
++                throw new IllegalArgumentException("缺少操作人，请刷新页面后重试");
++            }
++            if (thfxqMapper.insertBenefitRestrictionLog(baseInfo.getClientId(), baseInfo.getUpdateUser()) != 1) {
++                throw new IllegalStateException("强限制操作流水保存失败");
++            }
++            result.put("clientStatus", "2");
++        }
++        return result;
++    }
++
++    @Override
++    public Map<String, String> selectBenefitBaseInfo(String clientId) {
++        RelatedInfo saved = thfxqMapper.selectBenefitBaseInfo(clientId);
++        return saved == null ? null : benefitBaseValues(saved);
++    }
++
++    @Override
++    @Transactional(rollbackFor = Exception.class)
++    public int deleteBenefitBaseInfo(String clientId) {
++        if (!StringUtils.hasText(clientId)) {
++            throw new IllegalArgumentException("客户号不能为空");
++        }
++        if (!thfxqMapper.selectRelatedInfo(clientId, "5", null).isEmpty()) {
++            throw new IllegalArgumentException("请先删除当前所有受益人，才能删除基础信息");
++        }
++        return thfxqMapper.deleteBenefitBaseInfo(clientId);
++    }
++
++    private Map<String, String> benefitBaseValues(RelatedInfo baseInfo) {
++        Map<String, String> values = new LinkedHashMap<>();
++        values.put("companyType", baseInfo.getCompanyType());
++        values.put("boType", baseInfo.getBoType());
++        values.put("fullInfoFlag", baseInfo.getFullInfoFlag() == null ? "" : baseInfo.getFullInfoFlag());
++        return values;
++    }
++
++    @Override
++    @Transactional(rollbackFor = Exception.class)
++    public int updateRelatedEntity(String clientId, String relatedName, String sourceRelatedId,
++                                   List<RelatedInfo> organEntityList, String createUser) {
++        validateRelatedEntityUpdate(clientId, relatedName, organEntityList);
++        String organFlag = organEntityList.get(0).getOrganFlag();
++        if ("0".equals(organFlag) && StringUtils.hasText(sourceRelatedId)) {
++            RelatedInfo original = thfxqMapper.selectPersonalInfoById(clientId, sourceRelatedId).stream()
++                    .filter(row -> "0".equals(row.getOrganFlag()) && relatedName.equals(row.getRelatedName())
++                            && !"5".equals(row.getRelatedType()))
++                    .findFirst().orElse(null);
++            if (original != null) {
++                RelatedInfo submitted = organEntityList.stream()
++                        .filter(row -> original.getRelatedType().equals(row.getRelatedType()))
++                        .findFirst().orElse(organEntityList.get(0));
++                boolean syncMobile = "1".equals(original.getRelatedType()) || "4".equals(original.getRelatedType());
++                syncPersonalInfo(original, submitted, true, syncMobile);
++            }
++        }
++        thfxqMapper.deleteOtherRelatedInfoByName(clientId, relatedName, organFlag);
++        thfxqMapper.deleteOtherRelatedInfoTmpByName(clientId, relatedName, organFlag);
++        int totalAffected = 0;
++        for (RelatedInfo organEntity : organEntityList) {
++            organEntity.setCreateUser(createUser);
++            totalAffected += thfxqMapper.insertRelatedInfoTmp(organEntity, false);
++        }
++        return totalAffected;
++    }
++
++    private void syncPersonalInfo(RelatedInfo original, RelatedInfo submitted, boolean beneficiary, boolean syncMobile) {
++        Map<String, String> changes = new LinkedHashMap<>();
++        putPersonalChange(changes, "nationality", original.getNationality(), submitted.getNationality());
++        putPersonalChange(changes, "birthday", comparablePersonalDate(original.getBirthday()), submitted.getBirthday());
++        putPersonalChange(changes, "idType", original.getIdType(), submitted.getIdType());
++        putPersonalChange(changes, "idNo", original.getIdNo(), submitted.getIdNo());
++        putPersonalChange(changes, "idBegindate", comparablePersonalDate(original.getIdBegindate()), submitted.getIdBegindate());
++        putPersonalChange(changes, "idEnddate", comparablePersonalDate(original.getIdEnddate()), submitted.getIdEnddate());
++        if (syncMobile) {
++            putPersonalChange(changes, "mobno1", original.getMobno1(), submitted.getMobno1());
++        }
++        if (!changes.isEmpty()) {
++            boolean onlyMobile = changes.size() == 1 && changes.containsKey("mobno1");
++            thfxqMapper.syncRelatedPersonalInfo(submitted.getClientId(), original.getRelatedName(),
++                    changes, beneficiary, onlyMobile, false);
++            thfxqMapper.syncRelatedPersonalInfo(submitted.getClientId(), original.getRelatedName(),
++                    changes, beneficiary, onlyMobile, true);
++        }
++    }
++
++    private void putPersonalChange(Map<String, String> changes, String key, String original, String submitted) {
++        if (!sameTextValue(original, submitted)) {
++            changes.put(key, submitted);
++        }
++    }
++
++    private boolean sameTextValue(String first, String second) {
++        return (first == null ? "" : first.trim()).equals(second == null ? "" : second.trim());
++    }
++
++    private String comparablePersonalDate(String value) {
++        String date = value == null ? "" : value.trim();
++        if (date.matches("\\d{8}")) {
++            return date.substring(0, 4) + "-" + date.substring(4, 6) + "-" + date.substring(6);
++        }
++        return date;
++    }
++
++    private void prepareNewBenefit(RelatedInfo benefitInfo) {
++        prepareBenefit(benefitInfo, false);
++        if (thfxqMapper.countBenefitInfoByName(benefitInfo.getClientId(), benefitInfo.getRelatedName()) > 0) {
++            throw new IllegalArgumentException("已存在主体名称为“" + benefitInfo.getRelatedName() + "”的【受益所有人】信息，请勿重复添加！");
++        }
++        benefitInfo.setRelatedId(null);
++    }
++
++    private boolean hasBenefitBaseInfo(RelatedInfo benefitInfo) {
++        return StringUtils.hasText(benefitInfo.getCompanyType()) && StringUtils.hasText(benefitInfo.getBoType());
++    }
++
++    private void validateBenefitBaseInfo(RelatedInfo benefitInfo) {
++        if (!hasBenefitBaseInfo(benefitInfo)) {
++            throw new IllegalArgumentException("请清除浏览器缓存后再进行尝试");
++        }
++    }
++
++    private void validateBenefitBaseInfos(List<RelatedInfo> relatedInfoList) {
++        for (RelatedInfo relatedInfo : relatedInfoList) {
++            if ("5".equals(relatedInfo.getRelatedType())) {
++                validateBenefitBaseInfo(relatedInfo);
++            }
++        }
++    }
++
++    private void prepareBenefitBaseInfo(RelatedInfo baseInfo) {
++        if (baseInfo == null || !StringUtils.hasText(baseInfo.getClientId())) {
++            throw new IllegalArgumentException("客户号不能为空");
++        }
++        if (!StringUtils.hasText(baseInfo.getCompanyType())) {
++            throw new IllegalArgumentException("请选择企业性质");
++        }
++        baseInfo.setClientId(baseInfo.getClientId().trim());
++        baseInfo.setCompanyType(baseInfo.getCompanyType().trim());
++        baseInfo.setFullInfoFlag(baseInfo.getFullInfoFlag() == null ? "" : baseInfo.getFullInfoFlag().trim());
++        if (!Arrays.asList("", "01", "02").contains(baseInfo.getFullInfoFlag())) {
++            throw new IllegalArgumentException("客户信息披露情况不正确");
++        }
++        char prefix = baseInfo.getCompanyType().charAt(0);
++        baseInfo.setBoType(prefix >= '1' && prefix <= '6' ? "1" : "2");
++    }
++
++    private void applySavedBenefitBase(RelatedInfo benefitInfo) {
++        RelatedInfo saved = thfxqMapper.selectBenefitBaseInfo(benefitInfo.getClientId());
++        if (saved == null) {
++            throw new IllegalArgumentException("请先在页面填写受益人基础信息");
++        }
++        benefitInfo.setCompanyType(saved.getCompanyType());
++        benefitInfo.setBoType(saved.getBoType());
++        benefitInfo.setFullInfoFlag(saved.getFullInfoFlag());
++    }
++
++    private void prepareBenefit(RelatedInfo benefitInfo, boolean editing) {
++        if (benefitInfo == null || !"5".equals(benefitInfo.getRelatedType())) {
++            throw new IllegalArgumentException("受益人数据或角色不正确");
++        }
++        if (editing) {
++            validateBenefitIdentity(benefitInfo.getClientId(), benefitInfo.getRelatedId());
++        } else if (!StringUtils.hasText(benefitInfo.getClientId())) {
++            throw new IllegalArgumentException("客户号不能为空");
++        }
++        if (!StringUtils.hasText(benefitInfo.getRelatedName())) {
++            throw new IllegalArgumentException("受益人姓名不能为空");
++        }
++        benefitInfo.setOrganFlag("0");
++        if (StringUtils.hasText(benefitInfo.getBnfType())
++                && Arrays.asList(benefitInfo.getBnfType().split(",")).contains("NI")) {
++            benefitInfo.setSeniormgrpos("10");
++        }
++    }
++
++    private void validateBenefitIdentity(String clientId, String relatedId) {
++        if (!StringUtils.hasText(clientId) || !StringUtils.hasText(relatedId)) {
++            throw new IllegalArgumentException("客户号和受益人标识不能为空");
++        }
++    }
++
++    private void validateRelatedEntityUpdate(String clientId, String relatedName, List<RelatedInfo> organEntityList) {
++        if (!StringUtils.hasText(clientId) || !StringUtils.hasText(relatedName)
++                || organEntityList == null || organEntityList.isEmpty()) {
++            throw new IllegalArgumentException("客户号、关联人名称和关联人数据不能为空");
++        }
++        for (RelatedInfo organEntity : organEntityList) {
++            if (organEntity == null || !clientId.equals(organEntity.getClientId())
++                    || !relatedName.equals(organEntity.getRelatedName())
++                    || !Arrays.asList("1", "2", "3", "4").contains(organEntity.getRelatedType())
++                    || !Arrays.asList("0", "1").contains(organEntity.getOrganFlag())
++                    || !organEntity.getOrganFlag().equals(organEntityList.get(0).getOrganFlag())) {
++                throw new IllegalArgumentException("其他关联人修改仅允许维护当前客户的非受益人角色");
++            }
++        }
++    }
++
+     @Value("${file.thfxq.save.path:/data/thfxqfiles/}")
+     private String thfxqFilePath;
+ 
+diff --git a/src/main/java/com/gtja/dts/oaflow/service/thfxq/ThfxqService.java b/src/main/java/com/gtja/dts/oaflow/service/thfxq/ThfxqService.java
+index fbe2c29..2f65664 100644
+--- a/src/main/java/com/gtja/dts/oaflow/service/thfxq/ThfxqService.java
++++ b/src/main/java/com/gtja/dts/oaflow/service/thfxq/ThfxqService.java
+@@ -9,6 +9,7 @@ import com.gtja.dts.oaflow.pojo.vo.thfxq.UpdateClientStatusRequest;
+ import org.springframework.web.multipart.MultipartFile;
+ 
+ import java.util.List;
++import java.util.Map;
+ 
+ public interface ThfxqService {
+ 
+@@ -132,6 +133,17 @@ public interface ThfxqService {
+      */
+     int updateOrganEntity(String clientId, String relatedName, List<RelatedInfo> organEntityList, String createUser);
+ 
++    int updateBenefitInfo(RelatedInfo benefitInfo);
++
++    Map<String, Object> saveBenefitBaseInfo(RelatedInfo baseInfo);
++
++    Map<String, String> selectBenefitBaseInfo(String clientId);
++
++    int deleteBenefitBaseInfo(String clientId);
++
++    int updateRelatedEntity(String clientId, String relatedName, String sourceRelatedId,
++                            List<RelatedInfo> organEntityList, String createUser);
++
+     /**
+      * 上传文件
+      * @param clientId 客户ID

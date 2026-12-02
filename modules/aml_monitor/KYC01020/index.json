@@ -5,6 +5,7 @@
   "hideInMenu": "true",
   "items": [
     "select.xwl",
+    "select_clf20261117_bf.xwl",
     "flow_request_deal.xwl",
     "flow_request_deal1.xwl",
     "select_client_proj.xwl",

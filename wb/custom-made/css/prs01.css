@@ -631,6 +631,23 @@ screen and (max-width: 1280px) {
     text-align: left;
   }
 }
+.benefit-owner-card .info-row-flex {
+  box-sizing: border-box;
+}
+.benefit-owner-card .info-row-flex > label,
+.benefit-owner-card .info-row-flex > div {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.benefit-owner-card .info-row-flex > div {
+  min-width: 0;
+}
+@media screen and (min-width: 769px) {
+  .benefit-owner-card .info-row-flex > label {
+    max-width: 55%;
+  }
+}
+
 /* 超小屏幕 */
 @media screen and (max-width: 480px) {
   .client-title {
